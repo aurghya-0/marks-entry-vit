@@ -218,7 +218,16 @@ fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) {
                 }
                 t
             };
-            let style_for = |ci: usize| if ri == g.row && ci == g.col { hl } else { Style::default() };
+            let dup = g.duplicate_of(ri).is_some();
+            let style_for = |ci: usize| {
+                let selected = ri == g.row && ci == g.col;
+                match (selected, ci == 0 && dup) {
+                    (true, true) => Style::new().fg(Color::White).bg(Color::Red).bold(),
+                    (true, false) => hl,
+                    (false, true) => Style::new().fg(Color::Red).bold(),
+                    _ => Style::default(),
+                }
+            };
             let mut cells = vec![Cell::new(cell_text(0)).style(style_for(0))];
             for i in 0..n_vis {
                 let ci = 1 + off + i;

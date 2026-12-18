@@ -75,6 +75,15 @@ impl Grid {
         Self::blank(Some(info.id), info.name.clone(), info.questions, cells)
     }
 
+    /// If this row's roll number is already used by another row, returns that row's index.
+    pub fn duplicate_of(&self, row: usize) -> Option<usize> {
+        let roll = self.cells[row][0].trim();
+        if roll.is_empty() {
+            return None;
+        }
+        self.cells.iter().enumerate().position(|(i, r)| i != row && r[0].trim() == roll)
+    }
+
     fn ncols(&self) -> usize {
         1 + self.nq
     }
@@ -307,6 +316,25 @@ impl App {
     fn key_entry(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let Some(g) = self.grid.as_mut() else { return };
+        // A repeated roll number must be fixed before the cursor can leave the cell.
+        let navigates = matches!(
+            key.code,
+            KeyCode::Up | KeyCode::Down | KeyCode::Right | KeyCode::PageUp | KeyCode::PageDown
+                | KeyCode::End | KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter
+        );
+        if navigates && g.col == 0 {
+            if let Some(other) = g.duplicate_of(g.row) {
+                self.status = Some((
+                    format!(
+                        "Roll number {} is already used in row {}. Change it to continue.",
+                        g.cells[g.row][0].trim(),
+                        other + 1
+                    ),
+                    false,
+                ));
+                return;
+            }
+        }
         match key.code {
             KeyCode::Esc => {
                 if g.dirty {
