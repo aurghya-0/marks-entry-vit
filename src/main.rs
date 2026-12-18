@@ -55,12 +55,23 @@ fn init_db(conn: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS marks (
              id INTEGER PRIMARY KEY AUTOINCREMENT,
              batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+             student_id TEXT NOT NULL DEFAULT '',
              student TEXT NOT NULL,
              question INTEGER NOT NULL,
              marks REAL NOT NULL
          );",
-    )
+    )?;
+    // Upgrade databases created before the student_id column existed.
+    let has_col = conn
+        .prepare("SELECT 1 FROM pragma_table_info('marks') WHERE name = 'student_id'")?
+        .exists([])?;
+    if !has_col {
+        conn.execute("ALTER TABLE marks ADD COLUMN student_id TEXT NOT NULL DEFAULT ''", [])?;
+    }
+    Ok(())
 }
+
+type Row = (String, String, Vec<f64>); // (student id, name, marks per question)
 
 fn fmt(m: f64) -> String {
     if m.fract() == 0.0 { format!("{}", m as i64) } else { format!("{m}") }
@@ -77,14 +88,15 @@ fn enter_marks(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> 
     let n_students = prompt_usize("Number of students: ", 1);
     let n_questions = prompt_usize("Number of questions: ", 1);
 
-    let mut rows: Vec<(String, Vec<f64>)> = Vec::new();
+    let mut rows: Vec<Row> = Vec::new();
     for i in 1..=n_students {
         println!("\n--- Student {i} of {n_students} ---");
-        let name = prompt_nonempty("Student name / reg no: ");
+        let sid = prompt_nonempty("Student ID: ");
+        let name = prompt_nonempty("Student name: ");
         let marks: Vec<f64> = (1..=n_questions)
             .map(|q| prompt_marks(&format!("  Marks for Q{q}: ")))
             .collect();
-        rows.push((name, marks));
+        rows.push((sid, name, marks));
     }
 
     // Save to SQLite in a single transaction.
@@ -96,11 +108,11 @@ fn enter_marks(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> 
     let batch_id = tx.last_insert_rowid();
     {
         let mut stmt = tx.prepare(
-            "INSERT INTO marks (batch_id, student, question, marks) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO marks (batch_id, student_id, student, question, marks) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
-        for (name, marks) in &rows {
+        for (sid, name, marks) in &rows {
             for (q, m) in marks.iter().enumerate() {
-                stmt.execute(params![batch_id, name, (q + 1) as i64, m])?;
+                stmt.execute(params![batch_id, sid, name, (q + 1) as i64, m])?;
             }
         }
     }
@@ -113,7 +125,7 @@ fn enter_marks(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> 
 }
 
 /// Loads a batch as (student, marks-per-question) rows plus the question count.
-fn load_batch(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, usize, Vec<(String, Vec<f64>)>)>> {
+fn load_batch(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, usize, Vec<Row>)>> {
     let head = conn.query_row(
         "SELECT name, num_questions FROM batches WHERE id = ?1",
         [id],
@@ -125,14 +137,16 @@ fn load_batch(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, us
         Err(e) => return Err(e),
     };
     let mut stmt = conn.prepare(
-        "SELECT student, marks FROM marks WHERE batch_id = ?1 ORDER BY id",
+        "SELECT student_id, student, marks FROM marks WHERE batch_id = ?1 ORDER BY id",
     )?;
-    let mut rows: Vec<(String, Vec<f64>)> = Vec::new();
-    for r in stmt.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))? {
-        let (s, m) = r?;
+    let mut rows: Vec<Row> = Vec::new();
+    for r in stmt.query_map([id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?))
+    })? {
+        let (sid, s, m) = r?;
         match rows.last_mut() {
-            Some((last, v)) if *last == s && v.len() < nq => v.push(m),
-            _ => rows.push((s, vec![m])),
+            Some((lid, last, v)) if *lid == sid && *last == s && v.len() < nq => v.push(m),
+            _ => rows.push((sid, s, vec![m])),
         }
     }
     Ok(Some((name, nq, rows)))
@@ -141,12 +155,12 @@ fn load_batch(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, us
 fn export_csv(conn: &Connection, id: i64, path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let (_, nq, rows) = load_batch(conn, id)?.ok_or("batch not found")?;
     let mut w = csv::Writer::from_path(path)?;
-    let mut header = vec!["Student".to_string()];
+    let mut header = vec!["Student ID".to_string(), "Student".to_string()];
     header.extend((1..=nq).map(|q| format!("Q{q}")));
     header.push("Total".into());
     w.write_record(&header)?;
-    for (s, marks) in rows {
-        let mut rec = vec![s];
+    for (sid, s, marks) in rows {
+        let mut rec = vec![sid, s];
         rec.extend(marks.iter().map(|m| fmt(*m)));
         rec.push(fmt(marks.iter().sum()));
         w.write_record(&rec)?;
@@ -187,14 +201,15 @@ fn view_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     println!("\nBatch: {name}");
-    let w = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(7).max(7);
-    print!("{:<w$}", "Student");
+    let wi = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(10).max(10);
+    let w = rows.iter().map(|r| r.1.chars().count()).max().unwrap_or(7).max(7);
+    print!("{:<wi$} {:<w$}", "Student ID", "Student");
     for q in 1..=nq {
         print!(" {:>7}", format!("Q{q}"));
     }
     println!(" {:>8}", "Total");
-    for (s, marks) in &rows {
-        print!("{s:<w$}");
+    for (sid, s, marks) in &rows {
+        print!("{sid:<wi$} {s:<w$}");
         for m in marks {
             print!(" {:>7}", fmt(*m));
         }
