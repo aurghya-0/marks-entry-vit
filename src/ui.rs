@@ -50,7 +50,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let help = match app.screen {
         Screen::Menu => "↑↓ select   Enter open   n new   v view   q quit",
         Screen::Setup => "Tab/↑↓ switch field   Enter next / start   Esc back",
-        Screen::Entry => "←↑↓→ move   Tab/Enter next cell   Ctrl+S save   Ctrl+N add row   Ctrl+D delete row   Esc cancel",
+        Screen::Entry => "←↑↓→ move   Tab/Enter next   Ctrl+S save + CSV   Ctrl+N add row   Ctrl+D delete row   Esc back",
         Screen::List => "↑↓ select   Enter open   x export CSV   d delete   Esc back",
         Screen::View => "←↑↓→ move   e edit   x export CSV   Esc back",
     };
@@ -141,7 +141,7 @@ fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
         );
         return;
     }
-    let header = Row::new(["ID", "Batch", "Students", "Questions", "Created"])
+    let header = Row::new(["ID", "Batch", "Students", "Questions", "Created", "Status"])
         .style(Style::new().fg(ACCENT).add_modifier(Modifier::BOLD));
     let rows = app.batches.iter().map(|b| {
         Row::new([
@@ -150,6 +150,7 @@ fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
             b.students.to_string(),
             b.questions.to_string(),
             b.created.clone(),
+            if b.missing == 0 { "complete".to_string() } else { format!("{} empty", b.missing) },
         ])
     });
     let table = Table::new(
@@ -160,6 +161,7 @@ fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
             Constraint::Length(10),
             Constraint::Length(10),
             Constraint::Length(20),
+            Constraint::Length(12),
         ],
     )
     .header(header)
@@ -245,7 +247,7 @@ fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) {
     widths.push(Constraint::Length(total_w));
 
     let mode = if editing { "EDIT" } else { "VIEW" };
-    let dirty = if g.dirty { " *unsaved" } else { "" };
+    let dirty = if editing { " · autosaved" } else { "" };
     let title = format!(
         " {} · {} students × {} questions · {mode}{dirty} ",
         g.name,

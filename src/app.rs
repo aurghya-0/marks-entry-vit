@@ -14,9 +14,7 @@ pub enum Screen {
 }
 
 pub enum Action {
-    Discard,
     Delete(i64),
-    Quit,
 }
 
 pub enum Modal {
@@ -39,7 +37,8 @@ pub struct Grid {
     pub row: usize,
     pub col: usize,
     pub col_off: usize,
-    pub dirty: bool,
+    /// Created in this session (so an untouched one can be dropped again).
+    pub fresh: bool,
     pub state: TableState,
 }
 
@@ -53,13 +52,15 @@ impl Grid {
             row: 0,
             col: 0,
             col_off: 0,
-            dirty: false,
+            fresh: false,
             state: TableState::default().with_selected(Some(0)),
         }
     }
 
-    fn new(name: String, nq: usize, students: usize) -> Self {
-        Self::blank(None, name, nq, vec![vec![String::new(); 1 + nq]; students])
+    fn new(id: i64, name: String, nq: usize, students: usize) -> Self {
+        let mut g = Self::blank(Some(id), name, nq, vec![vec![String::new(); 1 + nq]; students]);
+        g.fresh = true;
+        g
     }
 
     fn from_rows(info: &BatchInfo, rows: &[Row]) -> Self {
@@ -67,7 +68,7 @@ impl Grid {
             .iter()
             .map(|(roll, marks)| {
                 let mut r = vec![roll.clone()];
-                r.extend(marks.iter().map(|m| db::fmt(*m)));
+                r.extend(marks.iter().map(|m| m.map(db::fmt).unwrap_or_default()));
                 r.resize(1 + info.questions, String::new());
                 r
             })
@@ -111,18 +112,15 @@ impl Grid {
         if self.col == 0 {
             if cell.chars().count() < 20 && !c.is_control() {
                 cell.push(c);
-                self.dirty = true;
             }
         } else if cell.len() < 8 && (c.is_ascii_digit() || (c == '.' && !cell.contains('.'))) {
             cell.push(c);
-            self.dirty = true;
         }
     }
 
-    /// Validates the grid and returns the rows, or the offending cell and a message.
-    fn parse(&self) -> Result<Vec<Row>, (usize, usize, String)> {
+    /// Checks that every cell is filled in, or returns the offending cell and a message.
+    fn validate(&self) -> Result<(), (usize, usize, String)> {
         let mut seen = HashSet::new();
-        let mut out = Vec::new();
         for (i, r) in self.cells.iter().enumerate() {
             let roll = r[0].trim();
             if roll.is_empty() {
@@ -131,10 +129,9 @@ impl Grid {
             if !seen.insert(roll.to_string()) {
                 return Err((i, 0, format!("Row {}: roll number {roll} is repeated.", i + 1)));
             }
-            let mut marks = Vec::new();
             for q in 0..self.nq {
                 match r[1 + q].trim().parse::<f64>() {
-                    Ok(v) if v >= 0.0 && v.is_finite() => marks.push(v),
+                    Ok(v) if v >= 0.0 && v.is_finite() => {}
                     _ => {
                         return Err((
                             i,
@@ -144,9 +141,8 @@ impl Grid {
                     }
                 }
             }
-            out.push((roll.to_string(), marks));
         }
-        Ok(out)
+        Ok(())
     }
 }
 
@@ -188,11 +184,10 @@ impl App {
         self.status = None;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
-            if self.screen == Screen::Entry && self.grid.as_ref().is_some_and(|g| g.dirty) {
-                self.modal = Some(Modal::Confirm("Quit and lose unsaved marks?".into(), Action::Quit));
-            } else {
-                self.quit = true;
+            if self.screen == Screen::Entry {
+                self.commit_current();
             }
+            self.quit = true;
             return;
         }
         if let Some(modal) = self.modal.take() {
@@ -217,8 +212,6 @@ impl App {
 
     fn run_action(&mut self, action: Action) {
         match action {
-            Action::Quit => self.quit = true,
-            Action::Discard => self.leave_entry(),
             Action::Delete(id) => match db::delete(&self.conn, id) {
                 Ok(()) => {
                     self.refresh_list();
@@ -308,8 +301,13 @@ impl App {
             s.error = Some(msg.into());
             return;
         }
-        self.grid = Some(Grid::new(name, questions, students));
-        self.screen = Screen::Entry;
+        match db::create_batch(&self.conn, &name, questions, students) {
+            Ok(id) => {
+                self.grid = Some(Grid::new(id, name, questions, students));
+                self.screen = Screen::Entry;
+            }
+            Err(e) => self.err(format!("Could not create the batch: {e}")),
+        }
     }
 
     // ---- entry grid ----
@@ -335,28 +333,24 @@ impl App {
                 return;
             }
         }
+        let before = (g.row, g.col);
         match key.code {
             KeyCode::Esc => {
-                if g.dirty {
-                    self.modal = Some(Modal::Confirm("Discard unsaved changes?".into(), Action::Discard));
-                } else {
-                    self.leave_entry();
-                }
+                self.commit_current();
+                self.leave_entry();
+                return;
             }
-            KeyCode::Char('s') if ctrl => self.save_grid(),
+            KeyCode::Char('s') if ctrl => {
+                self.save_grid();
+                return;
+            }
             KeyCode::Char('n') if ctrl => {
-                let blank = vec![String::new(); g.ncols()];
-                g.cells.insert(g.row + 1, blank);
-                g.row += 1;
-                g.col = 0;
-                g.dirty = true;
+                self.insert_row_below();
+                return;
             }
             KeyCode::Char('d') if ctrl => {
-                if g.cells.len() > 1 {
-                    g.cells.remove(g.row);
-                    g.row = g.row.min(g.cells.len() - 1);
-                    g.dirty = true;
-                }
+                self.delete_current_row();
+                return;
             }
             KeyCode::Up => g.row = g.row.saturating_sub(1),
             KeyCode::Down => g.row = (g.row + 1).min(g.cells.len() - 1),
@@ -370,44 +364,115 @@ impl App {
             KeyCode::BackTab => g.retreat(),
             KeyCode::Backspace => {
                 g.cells[g.row][g.col].pop();
-                g.dirty = true;
             }
-            KeyCode::Delete => {
-                g.cells[g.row][g.col].clear();
-                g.dirty = true;
-            }
+            KeyCode::Delete => g.cells[g.row][g.col].clear(),
             KeyCode::Char(c) if !ctrl => g.type_char(c),
             _ => {}
         }
+        // Moving off a cell saves it to the database.
+        if (g.row, g.col) != before {
+            self.commit_cell(before.0, before.1);
+        }
     }
 
-    fn save_grid(&mut self) {
-        let Some(g) = self.grid.as_mut() else { return };
-        let rows = match g.parse() {
-            Ok(r) => r,
-            Err((row, col, msg)) => {
-                g.row = row;
-                g.col = col;
-                self.err(msg);
+    /// Writes one cell to the database (a roll number that repeats another row is skipped).
+    fn commit_cell(&mut self, row: usize, col: usize) {
+        let Some(g) = self.grid.as_ref() else { return };
+        let Some(id) = g.id else { return };
+        if row >= g.cells.len() || col >= g.ncols() {
+            return;
+        }
+        let text = g.cells[row][col].trim().to_string();
+        let res = if col == 0 {
+            if g.duplicate_of(row).is_some() {
                 return;
             }
+            db::set_roll(&self.conn, id, row, &text)
+        } else {
+            let v = text.parse::<f64>().ok().filter(|v| *v >= 0.0 && v.is_finite());
+            db::set_mark(&self.conn, id, row, col, v)
         };
-        let (id, name, nq) = (g.id, g.name.clone(), g.nq);
-        let id = match db::save(&mut self.conn, id, &name, nq, &rows) {
-            Ok(id) => id,
-            Err(e) => return self.err(format!("Could not save: {e}")),
-        };
+        if let Err(e) = res {
+            self.err(format!("Could not save to the database: {e}"));
+        }
+    }
+
+    fn commit_current(&mut self) {
+        if let Some((row, col)) = self.grid.as_ref().map(|g| (g.row, g.col)) {
+            self.commit_cell(row, col);
+        }
+    }
+
+    fn insert_row_below(&mut self) {
+        self.commit_current();
+        let Some(g) = self.grid.as_ref() else { return };
+        let (id, at, nq) = (g.id, g.row + 1, g.nq);
+        if let Some(id) = id {
+            if let Err(e) = db::insert_row(&self.conn, id, at, nq) {
+                return self.err(format!("Could not save to the database: {e}"));
+            }
+        }
+        if let Some(g) = self.grid.as_mut() {
+            let blank = vec![String::new(); g.ncols()];
+            g.cells.insert(at, blank);
+            g.row = at;
+            g.col = 0;
+        }
+    }
+
+    fn delete_current_row(&mut self) {
+        let Some(g) = self.grid.as_ref() else { return };
+        if g.cells.len() <= 1 {
+            return;
+        }
+        let (id, row) = (g.id, g.row);
+        if let Some(id) = id {
+            if let Err(e) = db::delete_row(&self.conn, id, row) {
+                return self.err(format!("Could not save to the database: {e}"));
+            }
+        }
+        if let Some(g) = self.grid.as_mut() {
+            g.cells.remove(row);
+            g.row = g.row.min(g.cells.len() - 1);
+        }
+    }
+
+    /// Ctrl+S: checks everything is filled in and writes the CSV (the database is already up to date).
+    fn save_grid(&mut self) {
+        self.commit_current();
+        let Some(g) = self.grid.as_mut() else { return };
+        if let Err((row, col, msg)) = g.validate() {
+            g.row = row;
+            g.col = col;
+            return self.err(msg);
+        }
+        let Some(id) = g.id else { return };
         let msg = match db::export_csv(&self.conn, id) {
-            Ok(path) => (format!("Saved batch #{id} to {} and exported {path}", db::DB_FILE), true),
-            Err(e) => (format!("Saved batch #{id}, but CSV export failed: {e}"), false),
+            Ok(path) => (format!("Saved batch #{id}. CSV written to {path}"), true),
+            Err(e) => (format!("CSV export failed: {e}"), false),
         };
         self.open_view(id);
         self.status = Some(msg);
     }
 
     fn leave_entry(&mut self) {
-        match self.grid.as_ref().and_then(|g| g.id) {
-            Some(id) => self.open_view(id),
+        let Some(g) = self.grid.as_ref() else {
+            self.screen = Screen::Menu;
+            return;
+        };
+        let (id, fresh) = (g.id, g.fresh);
+        let all_blank = g.cells.iter().all(|r| r.iter().all(|c| c.trim().is_empty()));
+        match id {
+            Some(id) if fresh && all_blank => {
+                // Nothing was entered: don't leave an empty batch behind.
+                let _ = db::delete(&self.conn, id);
+                self.grid = None;
+                self.screen = Screen::Menu;
+            }
+            Some(id) => {
+                self.open_view(id);
+                self.status = Some(("Progress is saved in the database. Press e to keep editing.".into(), true));
+            }
             None => {
                 self.grid = None;
                 self.screen = Screen::Menu;
