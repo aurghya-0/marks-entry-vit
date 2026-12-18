@@ -71,7 +71,7 @@ fn init_db(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-type Row = (String, String, Vec<f64>); // (student id, name, marks per question)
+type Row = (String, Vec<f64>); // (roll number, marks per question)
 
 fn fmt(m: f64) -> String {
     if m.fract() == 0.0 { format!("{}", m as i64) } else { format!("{m}") }
@@ -91,12 +91,11 @@ fn enter_marks(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> 
     let mut rows: Vec<Row> = Vec::new();
     for i in 1..=n_students {
         println!("\n--- Student {i} of {n_students} ---");
-        let sid = prompt_nonempty("Student ID: ");
-        let name = prompt_nonempty("Student name: ");
+        let roll = prompt_nonempty("Roll number: ");
         let marks: Vec<f64> = (1..=n_questions)
             .map(|q| prompt_marks(&format!("  Marks for Q{q}: ")))
             .collect();
-        rows.push((sid, name, marks));
+        rows.push((roll, marks));
     }
 
     // Save to SQLite in a single transaction.
@@ -108,11 +107,11 @@ fn enter_marks(conn: &mut Connection) -> Result<(), Box<dyn std::error::Error>> 
     let batch_id = tx.last_insert_rowid();
     {
         let mut stmt = tx.prepare(
-            "INSERT INTO marks (batch_id, student_id, student, question, marks) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO marks (batch_id, student_id, student, question, marks) VALUES (?1, ?2, '', ?3, ?4)",
         )?;
-        for (sid, name, marks) in &rows {
+        for (roll, marks) in &rows {
             for (q, m) in marks.iter().enumerate() {
-                stmt.execute(params![batch_id, sid, name, (q + 1) as i64, m])?;
+                stmt.execute(params![batch_id, roll, (q + 1) as i64, m])?;
             }
         }
     }
@@ -137,16 +136,16 @@ fn load_batch(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, us
         Err(e) => return Err(e),
     };
     let mut stmt = conn.prepare(
-        "SELECT student_id, student, marks FROM marks WHERE batch_id = ?1 ORDER BY id",
+        "SELECT COALESCE(NULLIF(student_id, ''), student), marks FROM marks WHERE batch_id = ?1 ORDER BY id",
     )?;
     let mut rows: Vec<Row> = Vec::new();
     for r in stmt.query_map([id], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))
     })? {
-        let (sid, s, m) = r?;
+        let (roll, m) = r?;
         match rows.last_mut() {
-            Some((lid, last, v)) if *lid == sid && *last == s && v.len() < nq => v.push(m),
-            _ => rows.push((sid, s, vec![m])),
+            Some((last, v)) if *last == roll && v.len() < nq => v.push(m),
+            _ => rows.push((roll, vec![m])),
         }
     }
     Ok(Some((name, nq, rows)))
@@ -155,12 +154,12 @@ fn load_batch(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, us
 fn export_csv(conn: &Connection, id: i64, path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let (_, nq, rows) = load_batch(conn, id)?.ok_or("batch not found")?;
     let mut w = csv::Writer::from_path(path)?;
-    let mut header = vec!["Student ID".to_string(), "Student".to_string()];
+    let mut header = vec!["Roll Number".to_string()];
     header.extend((1..=nq).map(|q| format!("Q{q}")));
     header.push("Total".into());
     w.write_record(&header)?;
-    for (sid, s, marks) in rows {
-        let mut rec = vec![sid, s];
+    for (roll, marks) in rows {
+        let mut rec = vec![roll];
         rec.extend(marks.iter().map(|m| fmt(*m)));
         rec.push(fmt(marks.iter().sum()));
         w.write_record(&rec)?;
@@ -201,15 +200,14 @@ fn view_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     println!("\nBatch: {name}");
-    let wi = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(10).max(10);
-    let w = rows.iter().map(|r| r.1.chars().count()).max().unwrap_or(7).max(7);
-    print!("{:<wi$} {:<w$}", "Student ID", "Student");
+    let w = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(11).max(11);
+    print!("{:<w$}", "Roll Number");
     for q in 1..=nq {
         print!(" {:>7}", format!("Q{q}"));
     }
     println!(" {:>8}", "Total");
-    for (sid, s, marks) in &rows {
-        print!("{sid:<wi$} {s:<w$}");
+    for (roll, marks) in &rows {
+        print!("{roll:<w$}");
         for m in marks {
             print!(" {:>7}", fmt(*m));
         }
