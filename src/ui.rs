@@ -1,4 +1,4 @@
-use crate::app::{App, Grid, Modal, Screen};
+use crate::app::{App, Grid, Modal, Screen, ABSENT};
 use crate::db;
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -50,7 +50,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let help = match app.screen {
         Screen::Menu => "↑↓ select   Enter open   n new   v view   q quit",
         Screen::Setup => "Tab/↑↓ switch field   Enter next / start   Esc back",
-        Screen::Entry => "←↑↓→ move   Tab/Enter next   Ctrl+S save + CSV   Ctrl+N add row   Ctrl+D delete row   Esc back",
+        Screen::Entry => "←↑↓→ move   Tab/Enter next   A absent   Ctrl+S save + CSV   Ctrl+N add row   Ctrl+D delete row   Esc back",
         Screen::List => "↑↓ select   Enter open   x export CSV   d delete   Esc back",
         Screen::View => "←↑↓→ move   e edit   x export CSV   Esc back",
     };
@@ -227,6 +227,7 @@ fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) {
                     (true, true) => Style::new().fg(Color::White).bg(Color::Red).bold(),
                     (true, false) => hl,
                     (false, true) => Style::new().fg(Color::Red).bold(),
+                    (false, false) if ci >= 1 && r[ci] == ABSENT => Style::new().fg(Color::Yellow).bold(),
                     _ => Style::default(),
                 }
             };
@@ -235,8 +236,12 @@ fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) {
                 let ci = 1 + off + i;
                 cells.push(right(cell_text(ci), style_for(ci)));
             }
-            let total: f64 = r[1..].iter().filter_map(|s| s.trim().parse::<f64>().ok()).sum();
-            cells.push(right(db::fmt(total), Style::new().fg(Color::Green)));
+            if g.is_absent(ri) {
+                cells.push(right("Absent".into(), Style::new().fg(Color::Yellow).bold()));
+            } else {
+                let total: f64 = r[1..].iter().filter_map(|s| s.trim().parse::<f64>().ok()).sum();
+                cells.push(right(db::fmt(total), Style::new().fg(Color::Green)));
+            }
             let row = Row::new(cells);
             if ri == g.row { row.style(Style::new().bg(Color::Rgb(40, 40, 50))) } else { row }
         })

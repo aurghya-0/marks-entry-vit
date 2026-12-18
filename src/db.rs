@@ -3,8 +3,8 @@ use std::error::Error;
 
 pub const DB_FILE: &str = "marks.db";
 
-/// (roll number, marks per question; None = not entered yet)
-pub type Row = (String, Vec<Option<f64>>);
+/// (roll number, marks per question (None = not entered yet), absent)
+pub type Row = (String, Vec<Option<f64>>, bool);
 
 pub struct BatchInfo {
     pub id: i64,
@@ -23,7 +23,8 @@ const MARKS_TABLE: &str = "CREATE TABLE marks (
     student_id TEXT NOT NULL DEFAULT '',
     student TEXT NOT NULL DEFAULT '',
     question INTEGER NOT NULL,
-    marks REAL
+    marks REAL,
+    absent INTEGER NOT NULL DEFAULT 0
 )";
 
 pub fn open() -> rusqlite::Result<Connection> {
@@ -45,6 +46,8 @@ pub fn open() -> rusqlite::Result<Connection> {
         conn.execute(MARKS_TABLE, [])?;
     } else if !column_exists(&conn, "row_idx")? {
         migrate(&conn)?;
+    } else if !column_exists(&conn, "absent")? {
+        conn.execute("ALTER TABLE marks ADD COLUMN absent INTEGER NOT NULL DEFAULT 0", [])?;
     }
     conn.execute("CREATE INDEX IF NOT EXISTS marks_cell ON marks (batch_id, row_idx, question)", [])?;
     Ok(conn)
@@ -98,7 +101,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 const BATCH_SELECT: &str = "SELECT b.id, b.name, b.num_students, b.num_questions, b.created_at,
-    (SELECT COUNT(*) FROM marks m WHERE m.batch_id = b.id AND m.marks IS NULL)
+    (SELECT COUNT(*) FROM marks m WHERE m.batch_id = b.id AND m.marks IS NULL AND m.absent = 0)
   + (SELECT COUNT(DISTINCT m.row_idx) FROM marks m WHERE m.batch_id = b.id AND m.student_id = '')
     FROM batches b";
 
@@ -126,19 +129,20 @@ pub fn load(conn: &Connection, id: i64) -> rusqlite::Result<Option<(BatchInfo, V
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
         Err(e) => return Err(e),
     };
-    let mut rows: Vec<Row> = vec![(String::new(), vec![None; info.questions]); info.students];
+    let mut rows: Vec<Row> = vec![(String::new(), vec![None; info.questions], false); info.students];
     let mut stmt = conn.prepare(
-        "SELECT row_idx, student_id, question, marks FROM marks WHERE batch_id = ?1 ORDER BY row_idx, question",
+        "SELECT row_idx, student_id, question, marks, absent FROM marks WHERE batch_id = ?1 ORDER BY row_idx, question",
     )?;
     let cells = stmt.query_map([id], |r| {
-        Ok((r.get::<_, i64>(0)? as usize, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as usize, r.get::<_, Option<f64>>(3)?))
+        Ok((r.get::<_, i64>(0)? as usize, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as usize, r.get::<_, Option<f64>>(3)?, r.get::<_, i64>(4)? != 0))
     })?;
     for c in cells {
-        let (ri, roll, q, m) = c?;
+        let (ri, roll, q, m, absent) = c?;
         if ri >= rows.len() {
-            rows.resize(ri + 1, (String::new(), vec![None; info.questions]));
+            rows.resize(ri + 1, (String::new(), vec![None; info.questions], false));
         }
         rows[ri].0 = roll;
+        rows[ri].2 = absent;
         if (1..=info.questions).contains(&q) {
             rows[ri].1[q - 1] = m;
         }
@@ -181,6 +185,15 @@ pub fn set_mark(conn: &Connection, id: i64, row: usize, question: usize, marks: 
     conn.execute(
         "UPDATE marks SET marks = ?1 WHERE batch_id = ?2 AND row_idx = ?3 AND question = ?4",
         params![marks, id, row as i64, question as i64],
+    )?;
+    Ok(())
+}
+
+/// Marks (or un-marks) a whole student as absent; absent rows have no marks.
+pub fn set_absent(conn: &Connection, id: i64, row: usize, absent: bool) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE marks SET absent = ?1, marks = NULL WHERE batch_id = ?2 AND row_idx = ?3",
+        params![absent as i64, id, row as i64],
     )?;
     Ok(())
 }
@@ -237,10 +250,15 @@ pub fn export_csv(conn: &Connection, id: i64) -> Result<String, Box<dyn Error>> 
     header.extend((1..=info.questions).map(|q| format!("Q{q}")));
     header.push("Total".into());
     w.write_record(&header)?;
-    for (roll, marks) in rows {
+    for (roll, marks, absent) in rows {
         let mut rec = vec![roll];
-        rec.extend(marks.iter().map(|m| m.map(fmt).unwrap_or_default()));
-        rec.push(fmt(marks.iter().flatten().sum()));
+        if absent {
+            rec.extend(marks.iter().map(|_| "A".to_string()));
+            rec.push("A".into());
+        } else {
+            rec.extend(marks.iter().map(|m| m.map(fmt).unwrap_or_default()));
+            rec.push(fmt(marks.iter().flatten().sum()));
+        }
         w.write_record(&rec)?;
     }
     w.flush()?;

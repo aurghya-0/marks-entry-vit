@@ -28,6 +28,9 @@ pub struct Setup {
     pub error: Option<String>,
 }
 
+/// What an absent student shows in every marks cell.
+pub const ABSENT: &str = "A";
+
 /// A spreadsheet-like table: column 0 is the roll number, then one column per question.
 pub struct Grid {
     pub id: Option<i64>,
@@ -66,9 +69,13 @@ impl Grid {
     fn from_rows(info: &BatchInfo, rows: &[Row]) -> Self {
         let cells = rows
             .iter()
-            .map(|(roll, marks)| {
+            .map(|(roll, marks, absent)| {
                 let mut r = vec![roll.clone()];
-                r.extend(marks.iter().map(|m| m.map(db::fmt).unwrap_or_default()));
+                if *absent {
+                    r.extend(marks.iter().map(|_| ABSENT.to_string()));
+                } else {
+                    r.extend(marks.iter().map(|m| m.map(db::fmt).unwrap_or_default()));
+                }
                 r.resize(1 + info.questions, String::new());
                 r
             })
@@ -83,6 +90,11 @@ impl Grid {
             return None;
         }
         self.cells.iter().enumerate().position(|(i, r)| i != row && r[0].trim() == roll)
+    }
+
+    /// A student is absent when every marks cell of the row holds the absent marker.
+    pub fn is_absent(&self, row: usize) -> bool {
+        self.nq > 0 && self.cells[row][1..].iter().all(|c| c == ABSENT)
     }
 
     fn ncols(&self) -> usize {
@@ -128,6 +140,9 @@ impl Grid {
             }
             if !seen.insert(roll.to_string()) {
                 return Err((i, 0, format!("Row {}: roll number {roll} is repeated.", i + 1)));
+            }
+            if self.is_absent(i) {
+                continue;
             }
             for q in 0..self.nq {
                 match r[1 + q].trim().parse::<f64>() {
@@ -313,6 +328,21 @@ impl App {
     // ---- entry grid ----
     fn key_entry(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // In a marks cell: `A` marks the student absent; typing or deleting on an absent row clears that.
+        if let Some(g) = self.grid.as_ref() {
+            if g.col >= 1 {
+                match key.code {
+                    KeyCode::Char('a' | 'A') if !ctrl => return self.mark_absent(),
+                    KeyCode::Backspace | KeyCode::Delete if g.is_absent(g.row) => {
+                        return self.set_absent(g.row, false);
+                    }
+                    KeyCode::Char(c) if !ctrl && (c.is_ascii_digit() || c == '.') && g.is_absent(g.row) => {
+                        self.set_absent(g.row, false);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let Some(g) = self.grid.as_mut() else { return };
         // A repeated roll number must be fixed before the cursor can leave the cell.
         let navigates = matches!(
@@ -372,6 +402,34 @@ impl App {
         // Moving off a cell saves it to the database.
         if (g.row, g.col) != before {
             self.commit_cell(before.0, before.1);
+        }
+    }
+
+    /// Pressing `A`: toggles the current student absent, and moves on to the next student's first marks cell.
+    fn mark_absent(&mut self) {
+        let Some(g) = self.grid.as_ref() else { return };
+        let row = g.row;
+        if g.is_absent(row) {
+            return self.set_absent(row, false);
+        }
+        self.set_absent(row, true);
+        if let Some(g) = self.grid.as_mut() {
+            if g.row + 1 < g.cells.len() {
+                g.row += 1;
+                g.col = 1;
+            }
+        }
+    }
+
+    fn set_absent(&mut self, row: usize, absent: bool) {
+        let Some(g) = self.grid.as_mut() else { return };
+        for q in 1..=g.nq {
+            g.cells[row][q] = if absent { ABSENT.to_string() } else { String::new() };
+        }
+        if let Some(id) = g.id {
+            if let Err(e) = db::set_absent(&self.conn, id, row, absent) {
+                self.err(format!("Could not save to the database: {e}"));
+            }
         }
     }
 
