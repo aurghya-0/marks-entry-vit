@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }
 csv = "1"
+ratatui = "0.29"
