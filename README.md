@@ -94,6 +94,16 @@ exports/
 | :---: |
 | ![CO Attainment](assets/screenshots/05_co_attainment.png) |
 
-## Releases
+## Install via npm
 
+The app is published to npm with prebuilt binaries for Windows (x64), Linux (x64) and macOS (x64/arm64):
+
+```sh
+npm install -g marks-entry-vit
+marks-entry-vit
+# or run it without installing:
+npx marks-entry-vit
+```
+
+## Releases
 `.github/workflows/build.yml` builds the Windows exe on every push to `main` and on pull requests (download it from the run's Artifacts). Pushing a tag such as `v0.1.0` also publishes `marks-entry-vit.exe` as a GitHub Release.
