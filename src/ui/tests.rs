@@ -181,6 +181,8 @@
         assert!(att_text.contains("CO1"));
         assert!(att_text.contains("CO2"));
         assert!(att_text.contains("Level 3"));
+        assert!(att_text.contains("Overall attainment"));
+        assert!(att_text.contains("Mean level"));
     }
 
     #[test]
@@ -241,6 +243,35 @@
         assert!(con_txt.contains("Below"));
         assert!(con_txt.contains("Pass"));
     }
+
+    #[test]
+    fn query_warns_when_min_total_exceeds_max_total() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "Quiz 1", 2, 2, Some(10.0), &[]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+
+        let mut app = App::new(conn);
+        app.on_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        // Tab to Min total (3), type 50, Tab to Max total (4), type 10.
+        for _ in 0..3 {
+            app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        }
+        for c in "50".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        for c in "10".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+
+        for (w, h) in [(110, 24), (60, 20)] {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+            let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+            assert!(content.contains("greater than max"));
+        }
+    }
     #[test]
     fn mouse_click_selects_grid_cell_and_wheel_moves_rows() {
         use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -279,4 +310,54 @@
             modifiers: KeyModifiers::NONE,
         });
         assert_eq!(app.grid.as_ref().unwrap().row, 1);
+    }
+
+    #[test]
+    fn draw_stats_renders_charts_for_assessment_and_consolidated() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "Quiz 1", 2, 3, Some(10.0), &[Some(10.0), Some(10.0)]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, id, 0, 2, Some(7.0)).unwrap();
+        db::set_roll(&conn, id, 1, "102").unwrap();
+        db::set_mark(&conn, id, 1, 1, Some(3.0)).unwrap();
+        db::set_mark(&conn, id, 1, 2, Some(4.0)).unwrap();
+        db::set_roll(&conn, id, 2, "103").unwrap();
+        db::set_absent(&conn, id, 2, true).unwrap();
+
+        let mut app = App::new(conn);
+        app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+        app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Stats);
+
+        for (w, h) in [(110, 30), (60, 20)] {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+            let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+            assert!(content.contains("Statistics"));
+            assert!(content.contains("Median"));
+            assert!(content.contains("Score distribution"));
+            assert!(content.contains("Per-question averages"));
+            assert!(content.contains("Pass rate"));
+        }
+
+        // Esc back to View, then to Batch and into the consolidated sheet for the other chart flavour.
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Batch);
+        app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Consolidated);
+        app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Stats);
+
+        let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Consolidated"));
+        assert!(content.contains("Per-assessment averages"));
+        assert!(content.contains("Score distribution"));
     }

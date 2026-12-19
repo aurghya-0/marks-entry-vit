@@ -5,6 +5,7 @@ use super::grid::draw_grid;
 use super::list::draw_list;
 use super::menu::{draw_menu, draw_setup};
 use super::modals::{draw_input_modal, draw_per_q_modal};
+use super::stats::draw_stats;
 use super::student::{draw_query, draw_student};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
@@ -63,6 +64,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("r/t", "sort"),
             ("p/m/c/w", "rules"),
             ("a", "COs"),
+            ("v", "stats"),
             ("e", "edit"),
             ("x", "export"),
             ("Esc", "back"),
@@ -72,6 +74,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("r/t", "sort"),
             ("p", "pass"),
             ("a", "COs"),
+            ("v", "stats"),
             ("x", "export"),
             ("Esc", "back"),
         ],
@@ -94,11 +97,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("←→", "option"),
             ("↑↓", "row"),
             ("Enter", "open"),
+            ("s", "marksheet"),
             ("Ctrl+X", "export"),
             ("Ctrl+R", "reset"),
             ("Esc", "back"),
         ],
         Screen::Student => student_help,
+        Screen::Stats => &[("Esc", "back"), ("q", "back")],
     };
     let footer_help = help_lines(help_items, f.area().width.saturating_sub(1) as usize, 2);
     let status_line = app.status.as_ref().map(|(msg, ok)| {
@@ -120,6 +125,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Screen::Attainment => "CO attainment",
         Screen::Query => "Marks query",
         Screen::Student => "Student marksheet",
+        Screen::Stats => "Statistics",
     };
     let top_bar = Paragraph::new(vec![
         Line::from(vec![
@@ -151,6 +157,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Screen::List => draw_list(f, body, app),
         Screen::Query => draw_query(f, body, app),
         Screen::Student => draw_student(f, body, app),
+        Screen::Stats => draw_stats(f, body, app),
     }
 
     let mut footer_lines = footer_help;

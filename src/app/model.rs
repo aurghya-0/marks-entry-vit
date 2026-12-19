@@ -12,6 +12,15 @@ pub enum Screen {
     Attainment,
     Query,
     Student,
+    Stats,
+}
+
+/// Where the Statistics screen gets its numbers from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum StatsSource {
+    #[default]
+    Assessment,
+    Consolidated,
 }
 
 pub enum Action {

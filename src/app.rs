@@ -8,13 +8,14 @@ mod model;
 mod modals;
 mod query;
 mod sort;
+mod stats;
 #[cfg(test)]
 mod tests;
 
 pub use analysis::{compute_batch_co_report, AttainMode, BatchHubState, ConsolidatedState};
 pub use grid::{CoReport, Grid, GridHit};
-pub use model::{Action, ExportAction, ExportItem, Modal, Screen, Setup, UndoOp, ABSENT};
-pub use query::{QueryState, StudentViewState};
+pub use model::{Action, ExportAction, ExportItem, Modal, Screen, Setup, StatsSource, UndoOp, ABSENT};
+pub use query::{QuerySort, QueryState, StudentViewState};
 pub use sort::{SortDir, SortField, SortOrder};
 
 use crate::db::{self, BatchGroupInfo};
@@ -40,6 +41,7 @@ pub struct App {
     pub attain_sel: usize,
     pub query: QueryState,
     pub student_view: StudentViewState,
+    pub stats_source: StatsSource,
     pub modal: Option<Modal>,
     /// (message, is_ok)
     pub status: Option<(String, bool)>,
@@ -64,6 +66,7 @@ impl App {
             attain_sel: 0,
             query: QueryState::default(),
             student_view: StudentViewState { return_to: Screen::Menu, ..Default::default() },
+            stats_source: StatsSource::default(),
             modal: None,
             status: None,
         }
@@ -133,6 +136,7 @@ impl App {
             Screen::Attainment => self.key_attainment(key),
             Screen::Query => self.key_query(key),
             Screen::Student => self.key_student(key),
+            Screen::Stats => self.key_stats(key),
         }
     }
 
@@ -203,6 +207,7 @@ impl App {
                 }
             }
             Screen::Setup => {}
+            Screen::Stats => {}
         }
     }
 

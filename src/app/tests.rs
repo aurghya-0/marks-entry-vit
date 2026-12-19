@@ -423,6 +423,115 @@
     }
 
     #[test]
+    fn statistics_screen_opens_from_view_and_consolidated_and_returns() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "CSDS-A", 2, 2, Some(10.0), &[Some(10.0), Some(10.0)]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, id, 0, 2, Some(7.0)).unwrap();
+        db::set_roll(&conn, id, 1, "102").unwrap();
+        db::set_mark(&conn, id, 1, 1, Some(3.0)).unwrap();
+
+        let mut app = App::new(conn);
+        app.open_view(id);
+        assert_eq!(app.screen, Screen::View);
+        app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Stats);
+        assert_eq!(app.stats_source, StatsSource::Assessment);
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+
+        let gid = app.grid.as_ref().unwrap().group_id.unwrap();
+        app.open_consolidated(gid);
+        assert_eq!(app.screen, Screen::Consolidated);
+        app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Stats);
+        assert_eq!(app.stats_source, StatsSource::Consolidated);
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Consolidated);
+    }
+
+    #[test]
+    fn query_multiterm_search_clears_filters_and_opens_marksheet() {
+        let conn = db::open_in_memory().unwrap();
+        let b1 = db::create_batch(&conn, "CSDS-A", 2, 2, Some(10.0), &[]).unwrap();
+        db::import_students(
+            &conn,
+            b1,
+            &[
+                db::StudentInfo { prn: "231001".into(), name: "Aarav Sharma".into(), roll_number: "101".into() },
+                db::StudentInfo { prn: "231002".into(), name: "Diya Patel".into(), roll_number: "102".into() },
+            ],
+        )
+        .unwrap();
+        db::set_mark(&conn, b1, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, b1, 0, 2, Some(6.0)).unwrap();
+        db::set_mark(&conn, b1, 1, 1, Some(3.0)).unwrap();
+        db::set_mark(&conn, b1, 1, 2, Some(4.0)).unwrap();
+
+        let b2 = db::create_batch_with_exam(&conn, "ECE-B", "Practicals", 2, 1, Some(10.0), &[]).unwrap();
+        db::set_roll(&conn, b2, 0, "201").unwrap();
+        db::set_absent(&conn, b2, 0, true).unwrap();
+
+        let mut app = App::new(conn);
+        app.on_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        assert_eq!(app.query.filtered.len(), 3);
+
+        // Multi-term search: every term must match somewhere (name + roll here).
+        for c in "aarav 101".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert_eq!(app.query.filtered.len(), 1);
+        assert_eq!(app.query.records[app.query.filtered[0]].roll_number, "101");
+
+        // Assessment/exam names are searchable too.
+        app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        for c in "assessment".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert_eq!(app.query.filtered.len(), 2);
+        app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+
+        // End/Home jump to the last/first result.
+        app.on_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert_eq!(app.query.sel, 2);
+        app.on_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        assert_eq!(app.query.sel, 0);
+
+        // Delete clears whichever option filter is focused.
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)); // Batch
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert!(app.query.batch_id.is_some());
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert!(app.query.batch_id.is_none());
+
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)); // Status
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)); // Passed
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(app.query.filtered.len(), 3);
+
+        // Exam filter cycles through the assessment names found in the data.
+        for _ in 0..4 {
+            app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        }
+        assert_eq!(app.query.focus, 6);
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.query.filtered.len(), 2);
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.query.filtered.len(), 1);
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(app.query.filtered.len(), 3);
+
+        // 's' opens the selected student's marksheet and Esc returns to the query.
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Student);
+        assert!(!app.student_view.typing_lookup);
+        assert!(app.student_view.current().is_some());
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Query);
+    }
+
+    #[test]
     fn student_marksheet_opens_from_menu_and_from_view() {
         let conn = db::open_in_memory().unwrap();
         let b1 = db::create_batch(&conn, "CSDS-A", 2, 2, Some(10.0), &[Some(10.0), Some(10.0)]).unwrap();

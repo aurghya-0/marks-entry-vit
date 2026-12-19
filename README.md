@@ -26,6 +26,7 @@ src/
 │   ├── modals.rs           # Per-question, CO, import, export, and FF:876 modals
 │   ├── export.rs           # Export actions and file writers
 │   ├── attainment.rs       # CO attainment screen handlers
+│   ├── stats.rs            # Statistics screen handlers
 │   └── tests.rs            # App/UI behavior tests
 ├── db.rs                   # Database module root and public re-exports
 ├── db/
@@ -47,6 +48,7 @@ src/
     ├── grid.rs             # Editable grid, averages, and overview panel
     ├── student.rs          # Student marksheet and marks query screens
     ├── attainment.rs       # CO attainment screen
+    ├── stats.rs            # Statistics screen (histogram, gauges, average bars)
     ├── modals.rs           # Input and per-question modal renderers
     └── tests.rs            # Rendering tests
 ```
@@ -74,8 +76,9 @@ exports/
 - **Course Outcome (CO) Attainment**: tag questions with COs (`c` in Assessment Details or `Ctrl+O` in Entry) and press `a` on an assessment or in the Batch Hub / Consolidated view to calculate present-only attainment across all three views:
   - **Class Average & Avg %** (against combined max marks of questions mapped to that CO)
   - **Threshold Attainment** (`attained / present` count and `Attain %` meeting the batch target %, adjustable via `t` or `←`/`→` / `-`/`+` in 5% steps)
-  - **NBA/OBE Attainment Level** (`Level 3` ≥ 70%, `Level 2` ≥ 60%, `Level 1` ≥ 50%, `Level 0` < 50%), plus overall average attainment and mean level, with CSV/Typst export via `x`
-- **Marks query** (`m` on Main Menu, or `/` in Saved batches / Assessment view): search across assessments by Roll Number, PRN, or Name, filter by assessment, pass/fail/absent status, or total marks range, sort results, jump directly into an assessment (`Enter`), or open the export menu (`Ctrl+X`) for `marks_query.csv` / `marks_query.typ` (+ `.pdf`).
+  - **NBA/OBE Attainment Level** (`Level 3` ≥ 70%, `Level 2` ≥ 60%, `Level 1` ≥ 50%, `Level 0` < 50%), plus overall average attainment and mean level gauges, per-CO attainment bars, with CSV/Typst export via `x`
+- **Statistics screen**: press `v` in Assessment Details or Consolidated Marks for charts: a score-distribution histogram, pass-rate (or completion) gauge, median/high/low summary, and per-question or per-assessment average bars.
+- **Marks query** (`m` on Main Menu, or `/` in Saved batches / Assessment view): multi-term search across Roll Number, PRN, Name, Batch and Assessment (every word must match somewhere), filter by batch, assessment/exam, status (Passed, Below Pass, Marked, Absent, Pending) or total marks range, sort results, and jump directly into an assessment (`Enter`) or the selected student's marksheet (`s`, `Esc` returns to the query). `Delete` clears the focused filter, `Home`/`End` jump to the first/last row, `Ctrl+R` resets everything, and `Ctrl+X` opens the export menu for `marks_query.csv` / `marks_query.typ` (+ `.pdf`).
 - **Student marksheet** (`s` on Main Menu, or `Enter`/`s` on any row in Assessment view): displays one student's marksheet privately (Name, PRN, Roll Number, question-wise marks/COs vs max, total, and Pass/Below Pass/Absent badge) without showing other students' scores, with Typst export via `x`.
 - **Navigation & mouse**: arrows everywhere, `g`/`G` for the first/last row, `PgUp`/`PgDn` to page through long grids and lists, and mouse support (click a cell in the marks grid to jump to it, scroll with the wheel).
 - `Ctrl+C` quits. Unfinished batches show "N empty" in the list; open one and press `e` to carry on.

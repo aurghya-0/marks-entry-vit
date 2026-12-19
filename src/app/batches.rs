@@ -301,6 +301,7 @@ impl App {
                 self.modal = Some(Modal::PassInput(initial, None));
             }
             KeyCode::Char('a' | 'A') => self.open_batch_attainment(gid, Screen::Consolidated),
+            KeyCode::Char('v' | 'V') => self.open_stats(StatsSource::Consolidated),
             KeyCode::Char('x' | 'X') => {
                 let bname = cs.group.name.clone();
                 self.modal = Some(Modal::ExportMenu {
@@ -558,6 +559,7 @@ impl App {
                 self.attain_mode = AttainMode::Assessment;
                 self.screen = Screen::Attainment;
             }
+            KeyCode::Char('v' | 'V') => self.open_stats(StatsSource::Assessment),
             KeyCode::Char('i' | 'I') => {
                 if let Some(id) = g.id {
                     self.modal = Some(Modal::ImportInput(id, String::new(), None));

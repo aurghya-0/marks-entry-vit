@@ -24,8 +24,9 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
         }
     };
 
+    let summary_h = if area.height >= 18 { 5 } else { 4 };
     let [summary_area, table_area, rubric_area] = Layout::vertical([
-        Constraint::Length(4),
+        Constraint::Length(summary_h),
         Constraint::Min(6),
         Constraint::Length(1),
     ])
@@ -43,7 +44,9 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
     let sum_inner = summary_block.inner(summary_area);
     f.render_widget(summary_block, summary_area);
 
-    let [sum_l, sum_r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(34)]).areas(sum_inner);
+    let [sum_text_area, gauge_area] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(sum_inner);
+    let [sum_l, sum_r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(34)]).areas(sum_text_area);
     let sum_l_lines = vec![
         Line::from(vec![
             Span::styled("Target   : ", Style::new().fg(pal().muted)),
@@ -98,6 +101,54 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(sum_l_lines), sum_l);
     f.render_widget(Paragraph::new(sum_r_lines), sum_r);
 
+    // Overall attainment / mean level gauges when the summary has room for a third line.
+    if gauge_area.height >= 1 {
+        let [gl, gr] =
+            Layout::horizontal([Constraint::Percentage(60), Constraint::Percentage(40)]).areas(gauge_area);
+        match rep.overall_attainment_pct {
+            Some(p) => {
+                let pct = p.round().clamp(0.0, 100.0) as u16;
+                f.render_widget(
+                    Gauge::default()
+                        .gauge_style(Style::new().fg(pal().pass_fg).bg(pal().hdr_bg))
+                        .percent(pct)
+                        .label(format!(" Overall attainment {p:.1}% ")),
+                    gl,
+                );
+            }
+            None => {
+                f.render_widget(
+                    Paragraph::new(Line::styled(
+                        " Overall attainment: map COs to compute it",
+                        Style::new().fg(pal().muted),
+                    )),
+                    gl,
+                );
+            }
+        }
+        match rep.mean_level {
+            Some(l) => {
+                let pct = ((l / 3.0) * 100.0).round().clamp(0.0, 100.0) as u16;
+                f.render_widget(
+                    Gauge::default()
+                        .gauge_style(Style::new().fg(pal().accent_alt).bg(pal().hdr_bg))
+                        .percent(pct)
+                        .label(format!(" Mean level {l:.2}/3 ")),
+                    gr,
+                );
+            }
+            None => {
+                f.render_widget(
+                    Paragraph::new(Line::styled(
+                        " Mean level: no data",
+                        Style::new().fg(pal().muted),
+                    )),
+                    gr,
+                );
+            }
+        }
+    }
+
     let table_block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(pal().accent))
@@ -143,6 +194,8 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
         .bottom_margin(1);
 
         let sel = app.attain_sel.min(rep.stats.len().saturating_sub(1));
+        let bar_w = if table_area.width >= 108 { 7usize } else { 0 };
+        let pct_w = if bar_w > 0 { 14u16 } else { 9 };
         let rows: Vec<Row> = rep
             .stats
             .iter()
@@ -163,10 +216,23 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
                 } else {
                     "—".into()
                 };
-                let (att_pct_str, att_pct_style) = match s.attainment_pct {
-                    Some(p) if p + 1e-9 >= co_target => (format!("{p:.1}%"), Style::new().fg(pal().pass_fg).bold()),
-                    Some(p) => (format!("{p:.1}%"), Style::new().fg(pal().fail_fg).bold()),
-                    None => ("—".into(), Style::new().fg(pal().muted)),
+                let (att_pct_str, att_pct_style, att_bar_color) = match s.attainment_pct {
+                    Some(p) if p + 1e-9 >= co_target => {
+                        (format!("{p:.1}%"), Style::new().fg(pal().pass_fg).bold(), pal().pass_fg)
+                    }
+                    Some(p) => (format!("{p:.1}%"), Style::new().fg(pal().fail_fg).bold(), pal().fail_fg),
+                    None => ("—".into(), Style::new().fg(pal().muted), pal().muted),
+                };
+                let att_cell = match (s.attainment_pct, bar_w) {
+                    (Some(p), w) if w > 0 => {
+                        let filled = (((p / 100.0) * w as f64).round() as usize).min(w);
+                        Cell::new(Line::from(vec![
+                            Span::styled(format!("{att_pct_str} "), att_pct_style),
+                            Span::styled(bar_filled().repeat(filled), Style::new().fg(att_bar_color)),
+                            Span::styled(bar_empty().repeat(w - filled), Style::new().fg(pal().grid_line)),
+                        ]))
+                    }
+                    _ => right(att_pct_str, att_pct_style),
                 };
                 let (lvl_str, lvl_style) = match s.level {
                     Some(3) => ("Level 3", Style::new().fg(pal().pass_fg).bold()),
@@ -189,7 +255,7 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
                     vsep(),
                     right(att_cnt_str, Style::new().fg(pal().fg)),
                     vsep(),
-                    right(att_pct_str, att_pct_style),
+                    att_cell,
                     vsep(),
                     Cell::from(lvl_str).style(lvl_style),
                 ]);
@@ -202,21 +268,21 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
             .collect();
 
         let widths = [
-            Constraint::Length(8),
+            Constraint::Length(6),
             Constraint::Length(3),
-            Constraint::Min(18),
-            Constraint::Length(3),
-            Constraint::Length(7),
+            Constraint::Min(14),
             Constraint::Length(3),
             Constraint::Length(7),
             Constraint::Length(3),
-            Constraint::Length(15),
+            Constraint::Length(7),
             Constraint::Length(3),
-            Constraint::Length(10),
+            Constraint::Length(13),
             Constraint::Length(3),
             Constraint::Length(9),
             Constraint::Length(3),
-            Constraint::Length(8),
+            Constraint::Length(pct_w),
+            Constraint::Length(3),
+            Constraint::Length(7),
         ];
         f.render_widget(
             Table::new(rows, widths).column_spacing(0).header(header).block(table_block),

@@ -236,7 +236,7 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
 
 pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
     let compact_filters = area.width < 78;
-    let filter_h = if compact_filters { 7 } else { 5 };
+    let filter_h = if compact_filters { 7 } else { 6 };
     let [filter_area, results_area] =
         Layout::vertical([Constraint::Length(filter_h), Constraint::Min(6)]).areas(area);
 
@@ -254,7 +254,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         let lbl_style = if focused { Style::new().fg(pal().accent_alt).bold() } else { Style::new().fg(pal().muted) };
         let val_style = if focused {
             Style::new().fg(on(pal().accent_alt)).bg(pal().accent_alt).bold()
-        } else if val == "—" || val == "All" || val == "All batches" || val == "All statuses" {
+        } else if val == "—" || val == "All" || val == "All batches" || val == "All statuses" || val == "All exams" {
             Style::new().fg(pal().fg)
         } else {
             Style::new().fg(pal().accent).bold()
@@ -271,8 +271,28 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         vec![Span::styled(format!("{label}: "), lbl_style), Span::styled(shown, val_style)]
     };
 
+    let hint_spans: Vec<Span<'static>> = if q.min_max_inverted() {
+        vec![
+            Span::styled(" ⚠ ", Style::new().fg(pal().fail_fg).bold()),
+            Span::styled(
+                "Min total is greater than max total.",
+                Style::new().fg(pal().fail_fg),
+            ),
+        ]
+    } else if compact_filters {
+        vec![Span::styled(
+            "Tab field · ←→ option · Del clear · Ctrl+R reset",
+            Style::new().fg(pal().muted),
+        )]
+    } else {
+        vec![Span::styled(
+            "Tab next field · ←→ change option · Delete clears field · Ctrl+R reset · Ctrl+X export",
+            Style::new().fg(pal().muted),
+        )]
+    };
+
     if compact_filters {
-        let [row1, _, row2, _, row3] = Layout::vertical([
+        let [row1, row2, row3, row4, hint_row] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
@@ -286,20 +306,25 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         let [a1, b1] = cols2(row1);
         let [a2, b2] = cols2(row2);
         let [a3, b3] = cols2(row3);
+        let [a4, _] = cols2(row4);
         let search_val = fit_text(q.search.trim(), 11);
         let batch_val = fit_text(&q.batch_label(), 11);
         let status_val = q.status.label().to_string();
         let min_val = q.min_total.clone();
         let max_val = q.max_total.clone();
         let sort_val = q.sort.label().to_string();
+        let exam_val = fit_text(&q.exam_label(), 11);
         f.render_widget(Paragraph::new(Line::from(field_spans(0, "Search", search_val, true))), a1);
         f.render_widget(Paragraph::new(Line::from(field_spans(1, "Batch", batch_val, false))), b1);
         f.render_widget(Paragraph::new(Line::from(field_spans(2, "Status", status_val, false))), a2);
         f.render_widget(Paragraph::new(Line::from(field_spans(3, "Min total", min_val, true))), b2);
         f.render_widget(Paragraph::new(Line::from(field_spans(4, "Max total", max_val, true))), a3);
         f.render_widget(Paragraph::new(Line::from(field_spans(5, "Sort", sort_val, false))), b3);
+        f.render_widget(Paragraph::new(Line::from(field_spans(6, "Exam", exam_val, false))), a4);
+        f.render_widget(Paragraph::new(Line::from(hint_spans)), hint_row);
     } else {
-        let [f_row1, _, f_row2] = Layout::vertical([
+        let [f_row1, f_row2, f_row3, hint_row] = Layout::vertical([
+            Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
@@ -343,6 +368,11 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
             Paragraph::new(Line::from(field_spans(5, "Sort", q.sort.label().into(), false))),
             d2,
         );
+        f.render_widget(
+            Paragraph::new(Line::from(field_spans(6, "Exam", fit_text(&q.exam_label(), 30), false))),
+            f_row3,
+        );
+        f.render_widget(Paragraph::new(Line::from(hint_spans)), hint_row);
     }
 
     // Summary stats across matching records
@@ -375,8 +405,13 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         String::new()
     };
     let abs_part = if abs_n > 0 { format!(" · Absent: {abs_n}") } else { String::new() };
+    let row_part = if q.filtered.is_empty() {
+        String::new()
+    } else {
+        format!(" · Row {}/{}", q.sel + 1, q.filtered.len())
+    };
     let res_title = format!(
-        " {} Results · {}/{} matches{avg_part}{pf_part}{abs_part} ",
+        " {} Results · {}/{} matches{avg_part}{pf_part}{abs_part}{row_part} ",
         icon("📋", "="),
         q.filtered.len(),
         q.records.len()
@@ -413,6 +448,13 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
     let vsep = || Cell::from(" │ ").style(Style::new().fg(pal().grid_line));
     let right = |s: String, style: Style| Cell::new(Line::from(s).right_aligned()).style(style);
 
+    let (roll_hdr, total_hdr) = match q.sort {
+        QuerySort::RollAsc => ("Roll Number ▲".to_string(), "Total".to_string()),
+        QuerySort::RollDesc => ("Roll Number ▼".to_string(), "Total".to_string()),
+        QuerySort::TotalAsc => ("Roll Number".to_string(), "Total ▲".to_string()),
+        QuerySort::TotalDesc => ("Roll Number".to_string(), "Total ▼".to_string()),
+        QuerySort::Batch => ("Roll Number".to_string(), "Total".to_string()),
+    };
     let mut hdr_cells = vec![right("#".into(), Style::new().fg(pal().muted))];
     if show_batch {
         hdr_cells.extend([vsep(), Cell::from("Batch")]);
@@ -422,11 +464,11 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
     }
     hdr_cells.extend([
         vsep(),
-        Cell::from("Roll Number"),
+        Cell::from(roll_hdr),
         vsep(),
         Cell::from("Marks"),
         vsep(),
-        right("Total".into(), Style::default()),
+        right(total_hdr, Style::default()),
     ]);
     if show_status {
         hdr_cells.extend([vsep(), Cell::from("Status")]);

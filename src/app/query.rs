@@ -65,6 +65,7 @@ pub enum QueryStatus {
     All,
     Passed,
     BelowPass,
+    Marked,
     Absent,
     Pending,
 }
@@ -75,6 +76,7 @@ impl QueryStatus {
             QueryStatus::All => "All",
             QueryStatus::Passed => "Passed",
             QueryStatus::BelowPass => "Below Pass",
+            QueryStatus::Marked => "Marked",
             QueryStatus::Absent => "Absent",
             QueryStatus::Pending => "Pending",
         }
@@ -85,6 +87,7 @@ impl QueryStatus {
             QueryStatus::All,
             QueryStatus::Passed,
             QueryStatus::BelowPass,
+            QueryStatus::Marked,
             QueryStatus::Absent,
             QueryStatus::Pending,
         ];
@@ -138,7 +141,7 @@ pub struct QueryState {
     pub batches: Vec<BatchInfo>,
     pub records: Vec<QueryRecord>,
     pub filtered: Vec<usize>,
-    /// 0: Search, 1: Batch, 2: Status, 3: Min total, 4: Max total, 5: Sort
+    /// 0: Search, 1: Batch, 2: Status, 3: Min total, 4: Max total, 5: Sort, 6: Exam
     pub focus: usize,
     pub search: String,
     pub batch_id: Option<i64>,
@@ -146,6 +149,7 @@ pub struct QueryState {
     pub min_total: String,
     pub max_total: String,
     pub sort: QuerySort,
+    pub exam: Option<String>,
     pub sel: usize,
     pub table_state: TableState,
     pub return_to: Screen,
@@ -164,6 +168,7 @@ impl Default for QueryState {
             min_total: String::new(),
             max_total: String::new(),
             sort: QuerySort::TotalDesc,
+            exam: None,
             sel: 0,
             table_state: TableState::default(),
             return_to: Screen::Menu,
@@ -184,14 +189,46 @@ impl QueryState {
         }
     }
 
+    pub fn exam_label(&self) -> String {
+        self.exam.clone().unwrap_or_else(|| "All exams".into())
+    }
+
+    pub fn exam_options(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .records
+            .iter()
+            .filter(|r| self.batch_id.map_or(true, |bid| r.batch_id == bid))
+            .map(|r| r.exam_name.clone())
+            .filter(|e| !e.trim().is_empty())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     pub fn has_roster(&self) -> bool {
         self.filtered
             .iter()
             .any(|&i| !self.records[i].prn.is_empty() || !self.records[i].name.is_empty())
     }
 
+    /// True when both total bounds parse and the minimum is above the maximum.
+    pub fn min_max_inverted(&self) -> bool {
+        match (
+            self.min_total.trim().parse::<f64>(),
+            self.max_total.trim().parse::<f64>(),
+        ) {
+            (Ok(lo), Ok(hi)) => lo > hi,
+            _ => false,
+        }
+    }
+
     pub fn apply_filter(&mut self) {
-        let q = self.search.trim().to_ascii_lowercase();
+        let terms: Vec<String> = self
+            .search
+            .split_whitespace()
+            .map(|t| t.to_ascii_lowercase())
+            .collect();
         let min_v = self.min_total.trim().parse::<f64>().ok();
         let max_v = self.max_total.trim().parse::<f64>().ok();
 
@@ -205,12 +242,18 @@ impl QueryState {
                         return false;
                     }
                 }
-                if !q.is_empty() {
-                    let hit = r.roll_number.to_ascii_lowercase().contains(&q)
-                        || r.prn.to_ascii_lowercase().contains(&q)
-                        || r.name.to_ascii_lowercase().contains(&q)
-                        || r.batch_name.to_ascii_lowercase().contains(&q);
-                    if !hit {
+                if let Some(ref exam) = self.exam {
+                    if &r.exam_name != exam {
+                        return false;
+                    }
+                }
+                if !terms.is_empty() {
+                    let haystack = format!(
+                        "{} {} {} {} {}",
+                        r.roll_number, r.prn, r.name, r.batch_name, r.exam_name
+                    )
+                    .to_ascii_lowercase();
+                    if !terms.iter().all(|t| haystack.contains(t)) {
                         return false;
                     }
                 }
@@ -223,6 +266,11 @@ impl QueryState {
                     }
                     QueryStatus::BelowPass => {
                         if !r.is_below_pass() {
+                            return false;
+                        }
+                    }
+                    QueryStatus::Marked => {
+                        if r.absent || !r.has_marks {
                             return false;
                         }
                     }
@@ -323,6 +371,28 @@ impl App {
         } else {
             choices[(i + choices.len() - 1) % choices.len()]
         };
+        // Drop an exam filter that no longer exists in the chosen batch.
+        let exams = q.exam_options();
+        if q.exam.as_ref().is_some_and(|e| !exams.contains(e)) {
+            q.exam = None;
+        }
+    }
+
+    pub(super) fn cycle_query_exam(&mut self, forward: bool) {
+        let q = &mut self.query;
+        let options = q.exam_options();
+        if options.is_empty() {
+            q.exam = None;
+            return;
+        }
+        let mut choices: Vec<Option<String>> = vec![None];
+        choices.extend(options.into_iter().map(Some));
+        let i = choices.iter().position(|c| *c == q.exam).unwrap_or(0);
+        q.exam = if forward {
+            choices[(i + 1) % choices.len()].clone()
+        } else {
+            choices[(i + choices.len() - 1) % choices.len()].clone()
+        };
     }
 
     pub(super) fn key_query(&mut self, key: KeyEvent) {
@@ -338,7 +408,7 @@ impl App {
         }
         if ctrl && key.code == KeyCode::Char('x') {
             self.modal = Some(Modal::ExportMenu {
-                title: " Export Query Results ".into(),
+                title: format!(" Export Query Results · {} matches ", self.query.filtered.len()),
                 items: vec![
                     ExportItem {
                         label: "Query Matches — CSV",
@@ -356,14 +426,29 @@ impl App {
             return;
         }
 
+        // Letters are only shortcuts when no text field has focus.
+        let text_focus = matches!(self.query.focus, 0 | 3 | 4);
+        if !ctrl && !text_focus && key.code == KeyCode::Char('s') {
+            self.open_student_from_query();
+            return;
+        }
+
         match key.code {
             KeyCode::Esc => match self.query.return_to {
                 Screen::List => self.open_list(),
                 Screen::View if self.grid.is_some() => self.screen = Screen::View,
                 _ => self.open_menu(),
             },
-            KeyCode::Tab => self.query.focus = (self.query.focus + 1) % 6,
-            KeyCode::BackTab => self.query.focus = (self.query.focus + 5) % 6,
+            KeyCode::Tab => self.query.focus = (self.query.focus + 1) % 7,
+            KeyCode::BackTab => self.query.focus = (self.query.focus + 6) % 7,
+            KeyCode::Home if !self.query.filtered.is_empty() => {
+                self.query.sel = 0;
+                self.query.table_state.select(Some(0));
+            }
+            KeyCode::End if !self.query.filtered.is_empty() => {
+                self.query.sel = self.query.filtered.len() - 1;
+                self.query.table_state.select(Some(self.query.sel));
+            }
             KeyCode::Up if !self.query.filtered.is_empty() => {
                 self.query.sel = self.query.sel.saturating_sub(1);
                 self.query.table_state.select(Some(self.query.sel));
@@ -419,6 +504,10 @@ impl App {
                         self.cycle_query_batch(false);
                         self.query.apply_filter();
                     }
+                    KeyCode::Delete => {
+                        self.query.batch_id = None;
+                        self.query.apply_filter();
+                    }
                     _ => {}
                 },
                 2 => match key.code {
@@ -428,6 +517,10 @@ impl App {
                     }
                     KeyCode::Left => {
                         self.query.status = self.query.status.step(false);
+                        self.query.apply_filter();
+                    }
+                    KeyCode::Delete => {
+                        self.query.status = QueryStatus::All;
                         self.query.apply_filter();
                     }
                     _ => {}
@@ -463,6 +556,25 @@ impl App {
                     }
                     KeyCode::Left => {
                         self.query.sort = self.query.sort.step(false);
+                        self.query.apply_filter();
+                    }
+                    KeyCode::Delete => {
+                        self.query.sort = QuerySort::TotalDesc;
+                        self.query.apply_filter();
+                    }
+                    _ => {}
+                },
+                6 => match key.code {
+                    KeyCode::Right | KeyCode::Char(' ') => {
+                        self.cycle_query_exam(true);
+                        self.query.apply_filter();
+                    }
+                    KeyCode::Left => {
+                        self.cycle_query_exam(false);
+                        self.query.apply_filter();
+                    }
+                    KeyCode::Delete => {
+                        self.query.exam = None;
                         self.query.apply_filter();
                     }
                     _ => {}
@@ -544,9 +656,29 @@ impl App {
         self.screen = Screen::Student;
     }
 
+    /// Opens the marksheet for the selected Marks Query row, keeping the query's
+    /// result order so ←/→ can step through the other matches.
+    pub fn open_student_from_query(&mut self) {
+        let Some(&ri) = self.query.filtered.get(self.query.sel) else { return };
+        if self.query.records.get(ri).is_none() {
+            return;
+        }
+        self.student_view = StudentViewState {
+            records: self.query.records.clone(),
+            matches: self.query.filtered.clone(),
+            pos: self.query.sel,
+            lookup: String::new(),
+            typing_lookup: false,
+            q_scroll: 0,
+            return_to: Screen::Query,
+        };
+        self.screen = Screen::Student;
+    }
+
     pub(super) fn exit_student_view(&mut self) {
         match self.student_view.return_to {
             Screen::View if self.grid.is_some() => self.screen = Screen::View,
+            Screen::Query => self.screen = Screen::Query,
             _ => self.open_menu(),
         }
     }
