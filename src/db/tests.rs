@@ -301,7 +301,8 @@ use super::*;
             assert!(pdf_con.exists() && std::fs::metadata(&pdf_con).unwrap().len() > 0);
         } else {
             let con_txt = std::fs::read_to_string(&p_con).unwrap();
-            assert!(con_txt.contains("CSDS-A — Consolidated Marks"));
+            assert!(con_txt.contains("CSDS-A"));
+            assert!(con_txt.contains("CONSOLIDATED MARKS"));
             assert!(con_txt.contains("#15803d"));
         }
         let _ = std::fs::remove_file(&p_con);

@@ -60,11 +60,75 @@ fn typst_cell_expr(cell: &TypstCell) -> String {
     }
 }
 
+/// Header block for a generated Typst report.
+pub struct TypstHeader<'a> {
+    /// Department or organisation line shown above the title.
+    pub org: Option<&'a str>,
+    /// Main heading (course or batch name).
+    pub title: &'a str,
+    /// Exam/assessment name, rendered as its own heading.
+    pub exam: Option<&'a str>,
+    /// One-line summary under the headings.
+    pub subtitle: &'a str,
+    /// Extra label/value pairs shown in a two-column strip.
+    pub details: &'a [(String, String)],
+}
+
+fn typst_header_block(h: &TypstHeader) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    let _ = writeln!(s, "#align(center)[");
+    let _ = writeln!(
+        s,
+        "  #text(size: 8.5pt, weight: \"bold\", tracking: 1.1pt, fill: rgb(\"#334155\"), {})",
+        typst_str("VISHWAKARMA INSTITUTE OF TECHNOLOGY")
+    );
+    if let Some(org) = h.org.map(str::trim).filter(|o| !o.is_empty()) {
+        let _ = writeln!(s, "  #linebreak()");
+        let _ = writeln!(s, "  #text(size: 8.5pt, fill: rgb(\"#475569\"), {})", typst_str(org));
+    }
+    let _ = writeln!(s, "  #v(4pt)");
+    let _ = writeln!(
+        s,
+        "  #text(size: 14pt, weight: \"bold\", fill: rgb(\"#0f172a\"), {})",
+        typst_str(h.title)
+    );
+    if let Some(exam) = h.exam.map(str::trim).filter(|e| !e.is_empty() && *e != DEFAULT_EXAM_NAME) {
+        let _ = writeln!(s, "  #v(2pt)");
+        let _ = writeln!(
+            s,
+            "  #text(size: 10.5pt, weight: \"bold\", tracking: 0.8pt, fill: rgb(\"#1e1b4b\"), {})",
+            typst_str(&exam.to_uppercase())
+        );
+    }
+    let _ = writeln!(s, "  #v(3pt)");
+    let _ = writeln!(
+        s,
+        "  #text(size: 8.5pt, fill: rgb(\"#475569\"), {})",
+        typst_str(h.subtitle)
+    );
+    let _ = writeln!(s, "]");
+
+    if !h.details.is_empty() {
+        let _ = writeln!(s, "#v(6pt)");
+        let _ = writeln!(
+            s,
+            "#box(width: 100%, stroke: (top: 0.5pt + rgb(\"#cbd5e1\"), bottom: 0.5pt + rgb(\"#cbd5e1\")), inset: (y: 4pt))["
+        );
+        let _ = writeln!(s, "  #grid(columns: (1fr, 1fr), gutter: 6pt,");
+        for (label, value) in h.details {
+            let _ = writeln!(s, "    [*{}:* #({})],", label, typst_str(value));
+        }
+        let _ = writeln!(s, "  )");
+        let _ = writeln!(s, "]");
+    }
+    s
+}
+
 /// Shared Typst document writer producing a ready-to-compile A4 `.typ` report.
 pub fn write_typst_table(
     path: &str,
-    title: &str,
-    subtitle: &str,
+    header: &TypstHeader,
     headers: &[String],
     col_widths: &[&str],
     aligns: &[TypstAlign],
@@ -76,21 +140,16 @@ pub fn write_typst_table(
     let mut doc = String::new();
     let _ = writeln!(
         doc,
-        "#set page(paper: \"a4\", flipped: {landscape}, margin: 1.4cm, footer: context align(right, text(size: 8pt, fill: rgb(\"#64748b\"))[Page #counter(page).display(\"1 / 1\", both: true)]))"
+        "#set page(paper: \"a4\", flipped: {landscape}, margin: (x: 1.6cm, y: 1.5cm), footer: context align(right, text(size: 8pt, fill: rgb(\"#64748b\"))[Page #counter(page).display(\"1 / 1\", both: true)]))"
     );
-    let _ = writeln!(doc, "#set text(size: 9pt, fill: rgb(\"#0f172a\"))");
     let _ = writeln!(
         doc,
-        "#text(size: 15pt, weight: \"bold\", fill: rgb(\"#1e1b4b\"), {})",
-        typst_str(title)
+        "#set text(font: (\"Times New Roman\", \"Liberation Serif\", \"DejaVu Serif\"), size: 10pt, fill: rgb(\"#111827\"))"
     );
-    let _ = writeln!(doc, "#v(2pt)");
-    let _ = writeln!(
-        doc,
-        "#text(size: 9pt, fill: rgb(\"#475569\"), {})",
-        typst_str(subtitle)
-    );
-    let _ = writeln!(doc, "#v(8pt)");
+    let _ = writeln!(doc, "#set par(leading: 0.65em)");
+    let _ = writeln!(doc, "#show table: set text(size: 8.5pt)");
+    doc.push_str(&typst_header_block(header));
+    let _ = writeln!(doc, "#v(10pt)");
 
     let align_str = aligns
         .iter()
@@ -106,15 +165,15 @@ pub fn write_typst_table(
     let _ = writeln!(doc, "#table(");
     let _ = writeln!(doc, "  columns: ({cols_str}),");
     let _ = writeln!(doc, "  align: ({align_str}),");
-    let _ = writeln!(doc, "  inset: (x: 6pt, y: 5pt),");
-    let _ = writeln!(doc, "  stroke: 0.5pt + rgb(\"#cbd5e1\"),");
+    let _ = writeln!(doc, "  inset: (x: 5pt, y: 4pt),");
+    let _ = writeln!(doc, "  stroke: 0.4pt + rgb(\"#cbd5e1\"),");
     let _ = writeln!(
         doc,
-        "  fill: (_, y) => if y == 0 {{ rgb(\"#312e81\") }} else if calc.odd(y) {{ rgb(\"#f8fafc\") }} else {{ white }},"
+        "  fill: (_, y) => if y == 0 {{ rgb(\"#f1f5f9\") }} else {{ white }},"
     );
     let hdr_cells = headers
         .iter()
-        .map(|h| format!("text(fill: white, weight: \"bold\", {})", typst_str(h)))
+        .map(|h| format!("text(fill: rgb(\"#0f172a\"), weight: \"bold\", {})", typst_str(h)))
         .collect::<Vec<_>>()
         .join(", ");
     let _ = writeln!(doc, "  table.header({hdr_cells}),");
@@ -127,7 +186,7 @@ pub fn write_typst_table(
         let _ = writeln!(doc, "#v(6pt)");
         let _ = writeln!(
             doc,
-            "#text(size: 8.5pt, fill: rgb(\"#475569\"), {})",
+            "#text(size: 8pt, fill: rgb(\"#475569\"), {})",
             typst_str(note)
         );
     }
@@ -295,7 +354,6 @@ pub fn export_typst_ordered_to(
     ));
     t_rows.push(avg_row);
 
-    let title = format!("{} — {}", info.name, info.exam_name);
     let pass_part = info
         .pass_marks
         .map(|p| format!(" · Pass ≥ {}", fmt(p)))
@@ -306,10 +364,37 @@ pub fn export_typst_ordered_to(
         tot_cnt,
         abs_cnt
     );
+    let ack = (info.group_id > 0).then(|| load_ack_meta(conn, info.group_id).ok()).flatten();
+    let mut details = vec![("Batch".to_string(), info.name.clone())];
+    if let Some(a) = &ack {
+        for (label, value) in [
+            ("Course code", a.course_code.as_str()),
+            ("Faculty", a.faculty_name.as_str()),
+            ("Year / Div / Branch", a.year_div_branch.as_str()),
+        ] {
+            if !value.trim().is_empty() {
+                details.push((label.to_string(), value.trim().to_string()));
+            }
+        }
+    }
+    let title = ack
+        .as_ref()
+        .map(|a| a.course_name.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(info.name.as_str());
+    let header = TypstHeader {
+        org: ack
+            .as_ref()
+            .map(|a| a.department.as_str())
+            .filter(|s| !s.trim().is_empty()),
+        title,
+        exam: Some(info.exam_name.as_str()),
+        subtitle: &subtitle,
+        details: &details,
+    };
     write_typst_table(
         path,
-        &title,
-        &subtitle,
+        &header,
         &headers,
         &widths,
         &aligns,
@@ -397,8 +482,14 @@ pub fn export_consolidated_typst_to(
         })
         .collect();
 
-    let title = format!("{batch_name} — Consolidated Marks");
-    write_typst_table(path, &title, subtitle, &headers, &widths, &aligns, &t_rows, None)
+    let header = TypstHeader {
+        org: None,
+        title: batch_name,
+        exam: Some("Consolidated Marks"),
+        subtitle,
+        details: &[],
+    };
+    write_typst_table(path, &header, &headers, &widths, &aligns, &t_rows, None)
 }
 
 pub fn export_co_attainment_typst(
@@ -488,15 +579,16 @@ pub fn export_co_attainment_typst_to(
             ]
         })
         .collect();
-    let title = if combined {
-        format!("{batch_name} — Combined CO Attainment")
-    } else {
-        format!("{batch_name} — CO Attainment")
+    let header = TypstHeader {
+        org: None,
+        title: batch_name,
+        exam: Some(if combined { "Combined CO Attainment" } else { "CO Attainment" }),
+        subtitle,
+        details: &[],
     };
     write_typst_table(
         path,
-        &title,
-        subtitle,
+        &header,
         &headers,
         &widths,
         &aligns,
@@ -577,16 +669,14 @@ pub fn export_query_typst_to(records: &[&QueryRecord], path: &str) -> Result<Str
         .collect();
 
     let subtitle = format!("Matched records: {}", records.len());
-    write_typst_table(
-        path,
-        "Marks Query Report",
-        &subtitle,
-        &headers,
-        &widths,
-        &aligns,
-        &t_rows,
-        None,
-    )
+    let header = TypstHeader {
+        org: None,
+        title: "Marks Query Report",
+        exam: None,
+        subtitle: &subtitle,
+        details: &[],
+    };
+    write_typst_table(path, &header, &headers, &widths, &aligns, &t_rows, None)
 }
 
 pub fn export_student_typst(rec: &QueryRecord) -> Result<String, Box<dyn Error>> {
@@ -674,12 +764,6 @@ pub fn export_student_typst_to(rec: &QueryRecord, path: &str) -> Result<String, 
     }
     t_rows.push(tot_row);
 
-    let exam_tag = if rec.exam_name.is_empty() || rec.exam_name == DEFAULT_EXAM_NAME {
-        String::new()
-    } else {
-        format!(" · {}", rec.exam_name)
-    };
-    let title = format!("Student Marksheet — {}{exam_tag}", rec.batch_name);
     let mut parts = Vec::new();
     if !rec.name.is_empty() {
         parts.push(format!("Name: {}", rec.name));
@@ -691,6 +775,14 @@ pub fn export_student_typst_to(rec: &QueryRecord, path: &str) -> Result<String, 
         parts.push(format!("Roll: {}", rec.roll_number.trim()));
     }
     let subtitle = parts.join(" · ");
-    write_typst_table(path, &title, &subtitle, &headers, &widths, &aligns, &t_rows, None)
+    let details = [("Batch".to_string(), rec.batch_name.clone())];
+    let header = TypstHeader {
+        org: None,
+        title: "Student Marksheet",
+        exam: Some(rec.exam_name.as_str()),
+        subtitle: &subtitle,
+        details: &details,
+    };
+    write_typst_table(path, &header, &headers, &widths, &aligns, &t_rows, None)
 }
 
