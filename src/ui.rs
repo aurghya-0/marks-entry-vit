@@ -105,7 +105,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("c", "consolidated"),
             ("/", "query"),
             ("i", "roster"),
-            ("x", "CSV"),
+            ("x/y", "CSV/Typst"),
             ("d", "delete"),
             ("Esc", "back"),
         ]),
@@ -119,6 +119,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("w", "weight"),
             ("e", "rename"),
             ("i", "roster"),
+            ("x/y", "CSV/Typst"),
             ("d", "delete"),
             ("Esc", "back"),
         ]),
@@ -130,7 +131,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("p/m/c/w", "rules"),
             ("a", "COs"),
             ("e", "edit"),
-            ("x", "CSV"),
+            ("x/y", "CSV/Typst"),
             ("Esc", "back"),
         ]),
         Screen::Consolidated => help_line(&[
@@ -138,19 +139,19 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("r/t", "sort"),
             ("p", "pass"),
             ("a", "COs"),
-            ("x", "CSV"),
+            ("x/y", "CSV/Typst"),
             ("Esc", "back"),
         ]),
         Screen::Attainment => {
             if matches!(app.attain_mode, AttainMode::Combined { .. }) {
-                help_line(&[("←→/t", "target %"), ("↑↓", "select"), ("x", "CSV"), ("Esc", "back")])
+                help_line(&[("←→/t", "target %"), ("↑↓", "select"), ("x/y", "CSV/Typst"), ("Esc", "back")])
             } else {
                 help_line(&[
                     ("c", "map COs"),
                     ("m", "max marks"),
                     ("←→/t", "target %"),
                     ("↑↓", "select"),
-                    ("x", "CSV"),
+                    ("x/y", "CSV/Typst"),
                     ("Esc", "back"),
                 ])
             }
@@ -160,7 +161,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("←→", "option"),
             ("↑↓", "row"),
             ("Enter", "open"),
-            ("Ctrl+X", "CSV"),
+            ("Ctrl+X/Y", "CSV/Typst"),
             ("Ctrl+R", "reset"),
             ("Esc", "back"),
         ]),
@@ -168,7 +169,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             if app.student_view.typing_lookup {
                 help_line(&[("Enter", "show marksheet"), ("Esc", "back")])
             } else {
-                help_line(&[("←→", "student"), ("↑↓", "questions"), ("/", "find"), ("Esc", "back")])
+                help_line(&[("←→", "student"), ("↑↓", "questions"), ("/", "find"), ("y", "Typst"), ("Esc", "back")])
             }
         }
     };

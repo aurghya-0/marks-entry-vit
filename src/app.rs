@@ -2061,14 +2061,12 @@ impl App {
             }
             KeyCode::Char('x') => {
                 if let Some(gid) = self.selected_batch() {
-                    if let Ok(Some((_, assessments))) = db::load_group(&self.conn, gid) {
-                        if assessments.len() == 1 {
-                            self.export(assessments[0].id, None);
-                        } else {
-                            self.open_consolidated(gid);
-                            self.export_consolidated();
-                        }
-                    }
+                    self.export_group(gid, false);
+                }
+            }
+            KeyCode::Char('y' | 'Y') => {
+                if let Some(gid) = self.selected_batch() {
+                    self.export_group(gid, true);
                 }
             }
             KeyCode::Char('d') => {
@@ -2165,6 +2163,11 @@ impl App {
             KeyCode::Char('x' | 'X') => {
                 if let Some(a) = selected_exam {
                     self.export(a.id, None);
+                }
+            }
+            KeyCode::Char('y' | 'Y') => {
+                if let Some(a) = selected_exam {
+                    self.export_typst(a.id, None);
                 }
             }
             KeyCode::Char('d') => {
@@ -2490,12 +2493,13 @@ impl App {
                 self.modal = Some(Modal::PassInput(initial, None));
             }
             KeyCode::Char('a' | 'A') => self.open_batch_attainment(gid, Screen::Consolidated),
-            KeyCode::Char('x' | 'X') => self.export_consolidated(),
+            KeyCode::Char('x' | 'X') => self.export_consolidated(false),
+            KeyCode::Char('y' | 'Y') => self.export_consolidated(true),
             _ => {}
         }
     }
 
-    fn export_consolidated(&mut self) {
+    fn export_consolidated(&mut self, typst: bool) {
         let Some(cs) = self.consolidated.as_ref() else { return };
         let headers: Vec<String> = cs
             .assessments
@@ -2551,7 +2555,34 @@ impl App {
                 }
             })
             .collect();
-        match db::export_consolidated_csv(&cs.group.name, cs.group.id, cs.has_roster, &headers, &rows) {
+        let res = if typst {
+            let grand_hdr = match cs.grand_max() {
+                Some(gm) => format!("Grand (/{})", db::fmt(gm)),
+                None => "Grand Total".into(),
+            };
+            let pass_part = cs
+                .group
+                .pass_marks
+                .map(|p| format!(" · Pass ≥ {}", db::fmt(p)))
+                .unwrap_or_default();
+            let sub = format!(
+                "Students: {} · Assessments: {}{pass_part}",
+                cs.rows.len(),
+                cs.assessments.len()
+            );
+            db::export_consolidated_typst(
+                &cs.group.name,
+                cs.group.id,
+                cs.has_roster,
+                &headers,
+                &grand_hdr,
+                &rows,
+                &sub,
+            )
+        } else {
+            db::export_consolidated_csv(&cs.group.name, cs.group.id, cs.has_roster, &headers, &rows)
+        };
+        match res {
             Ok(p) => self.status = Some((format!("Exported {p}"), true)),
             Err(e) => self.err(format!("Export failed: {e}")),
         }
@@ -2569,10 +2600,32 @@ impl App {
         }
     }
 
+    fn export_group(&mut self, gid: i64, typst: bool) {
+        if let Ok(Some((_, assessments))) = db::load_group(&self.conn, gid) {
+            if assessments.len() == 1 {
+                if typst {
+                    self.export_typst(assessments[0].id, None);
+                } else {
+                    self.export(assessments[0].id, None);
+                }
+            } else {
+                self.open_consolidated(gid);
+                self.export_consolidated(typst);
+            }
+        }
+    }
+
     fn export(&mut self, id: i64, order: Option<&[usize]>) {
         self.status = Some(match db::export_csv_ordered(&self.conn, id, order) {
             Ok(path) => (format!("Exported {path}"), true),
             Err(e) => (format!("Export failed: {e}"), false),
+        });
+    }
+
+    fn export_typst(&mut self, id: i64, order: Option<&[usize]>) {
+        self.status = Some(match db::export_typst_ordered(&self.conn, id, order) {
+            Ok(path) => (format!("Exported Typst to {path}"), true),
+            Err(e) => (format!("Typst export failed: {e}"), false),
         });
     }
 
@@ -3088,6 +3141,12 @@ impl App {
                     self.export(id, order.as_deref());
                 }
             }
+            KeyCode::Char('y' | 'Y') => {
+                if let Some(id) = g.id {
+                    let order = g.sort.map(|_| g.order.clone());
+                    self.export_typst(id, order.as_deref());
+                }
+            }
             _ => {}
         }
     }
@@ -3128,12 +3187,13 @@ impl App {
             KeyCode::Char('t' | 'T' | 'p' | 'P') => self.open_co_target_modal(),
             KeyCode::Char('c' | 'C') if !is_combined => self.open_co_modal(),
             KeyCode::Char('m' | 'M') if !is_combined => self.open_max_modal(),
-            KeyCode::Char('x' | 'X') => self.export_attainment(),
+            KeyCode::Char('x' | 'X') => self.export_attainment(false),
+            KeyCode::Char('y' | 'Y') => self.export_attainment(true),
             _ => {}
         }
     }
 
-    fn export_attainment(&mut self) {
+    fn export_attainment(&mut self, typst: bool) {
         let (batch_name, id, target_pct, rep, combined) = match &self.attain_mode {
             AttainMode::Combined { group, report, .. } => {
                 (group.name.clone(), group.id, group.co_target, report.clone(), true)
@@ -3141,7 +3201,7 @@ impl App {
             AttainMode::Assessment => {
                 let Some(g) = self.grid.as_ref() else { return };
                 let Some(id) = g.id else { return };
-                (g.name.clone(), id, g.co_target, g.co_report(), false)
+                (format!("{} ({})", g.name, g.exam_name), id, g.co_target, g.co_report(), false)
             }
         };
         if rep.stats.is_empty() {
@@ -3164,14 +3224,32 @@ impl App {
                 level: s.level,
             })
             .collect();
-        let res = if combined {
+        let res = if typst {
+            let ov_pct = rep
+                .overall_attainment_pct
+                .map(|v| format!("{v:.1}%"))
+                .unwrap_or_else(|| "—".into());
+            let ov_lvl = rep
+                .mean_level
+                .map(|v| format!("{v:.2} / 3"))
+                .unwrap_or_else(|| "—".into());
+            let sub = format!(
+                "Target: ≥ {}% · Present: {} · Absent (excl.): {} · Avg Attainment: {} · Mean Level: {}",
+                db::fmt(target_pct),
+                rep.present,
+                rep.absent,
+                ov_pct,
+                ov_lvl
+            );
+            db::export_co_attainment_typst(&batch_name, id, combined, target_pct, &csv_rows, &sub)
+        } else if combined {
             db::export_combined_co_attainment_csv(&batch_name, id, target_pct, &csv_rows)
         } else {
             db::export_co_attainment_csv(&batch_name, id, target_pct, &csv_rows)
         };
         match res {
             Ok(p) => self.status = Some((format!("Saved {p}"), true)),
-            Err(e) => self.err(format!("CO CSV export failed: {e}")),
+            Err(e) => self.err(format!("CO export failed: {e}")),
         }
     }
 
@@ -3231,6 +3309,19 @@ impl App {
             self.status = Some(match db::export_query_csv(&recs) {
                 Ok(path) => (format!("Exported {} matches to {path}", recs.len()), true),
                 Err(e) => (format!("Export failed: {e}"), false),
+            });
+            return;
+        }
+        if ctrl && key.code == KeyCode::Char('y') {
+            let recs: Vec<&QueryRecord> = self
+                .query
+                .filtered
+                .iter()
+                .map(|&i| &self.query.records[i])
+                .collect();
+            self.status = Some(match db::export_query_typst(&recs) {
+                Ok(path) => (format!("Exported {} matches to Typst {path}", recs.len()), true),
+                Err(e) => (format!("Typst export failed: {e}"), false),
             });
             return;
         }
@@ -3489,6 +3580,14 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => {
                 if nq > 0 {
                     self.student_view.q_scroll = (self.student_view.q_scroll + 1).min(nq - 1);
+                }
+            }
+            KeyCode::Char('y' | 'Y') => {
+                if let Some(rec) = self.student_view.current() {
+                    self.status = Some(match db::export_student_typst(rec) {
+                        Ok(path) => (format!("Exported Typst marksheet to {path}"), true),
+                        Err(e) => (format!("Typst export failed: {e}"), false),
+                    });
                 }
             }
             _ => {}

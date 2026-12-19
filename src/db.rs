@@ -928,6 +928,14 @@ fn safe_filename(s: &str) -> String {
         .collect()
 }
 
+fn assessment_export_stem(info: &BatchInfo, id: i64) -> String {
+    if info.exam_name.is_empty() || info.exam_name == DEFAULT_EXAM_NAME {
+        format!("{}_{}", safe_filename(&info.name), id)
+    } else {
+        format!("{}_{}_{}", safe_filename(&info.name), safe_filename(&info.exam_name), id)
+    }
+}
+
 /// Writes `<batch>_<id>.csv` in the current folder and returns its name.
 pub fn export_csv(conn: &Connection, id: i64) -> Result<String, Box<dyn Error>> {
     export_csv_ordered(conn, id, None)
@@ -943,11 +951,7 @@ pub fn export_csv_ordered(conn: &Connection, id: i64, order: Option<&[usize]>) -
         .collect();
     let has_students = !students.is_empty();
 
-    let path = if info.exam_name.is_empty() || info.exam_name == DEFAULT_EXAM_NAME {
-        format!("{}_{}.csv", safe_filename(&info.name), id)
-    } else {
-        format!("{}_{}_{}.csv", safe_filename(&info.name), safe_filename(&info.exam_name), id)
-    };
+    let path = format!("{}.csv", assessment_export_stem(&info, id));
     let mut w = csv::Writer::from_path(&path)?;
     let mut header = if has_students {
         vec!["PRN".to_string(), "Name".to_string(), "Roll Number".to_string()]
@@ -1197,6 +1201,665 @@ pub fn export_query_csv_to(records: &[&QueryRecord], path: &str) -> Result<Strin
     Ok(path.to_string())
 }
 
+#[derive(Clone, Copy)]
+pub enum TypstAlign {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy)]
+pub enum TypstTone {
+    Normal,
+    Pass,
+    Fail,
+    Absent,
+    Muted,
+    Bold,
+}
+
+pub struct TypstCell {
+    pub text: String,
+    pub tone: TypstTone,
+}
+
+impl TypstCell {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self { text: text.into(), tone: TypstTone::Normal }
+    }
+    pub fn styled(text: impl Into<String>, tone: TypstTone) -> Self {
+        Self { text: text.into(), tone }
+    }
+}
+
+fn typst_str(s: &str) -> String {
+    let clean: String = s
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+        .collect();
+    format!(
+        "\"{}\"",
+        clean.replace('\\', "\\\\").replace('"', "\\\"")
+    )
+}
+
+fn typst_cell_expr(cell: &TypstCell) -> String {
+    let q = typst_str(&cell.text);
+    match cell.tone {
+        TypstTone::Normal => q,
+        TypstTone::Bold => format!("text(weight: \"bold\", {q})"),
+        TypstTone::Pass => format!("text(fill: rgb(\"#15803d\"), weight: \"bold\", {q})"),
+        TypstTone::Fail => format!("text(fill: rgb(\"#dc2626\"), weight: \"bold\", {q})"),
+        TypstTone::Absent => format!("text(fill: rgb(\"#b45309\"), weight: \"bold\", {q})"),
+        TypstTone::Muted => format!("text(fill: rgb(\"#64748b\"), {q})"),
+    }
+}
+
+/// Shared Typst document writer producing a ready-to-compile A4 `.typ` report.
+pub fn write_typst_table(
+    path: &str,
+    title: &str,
+    subtitle: &str,
+    headers: &[String],
+    col_widths: &[&str],
+    aligns: &[TypstAlign],
+    rows: &[Vec<TypstCell>],
+    footer_note: Option<&str>,
+) -> Result<String, Box<dyn Error>> {
+    use std::fmt::Write as _;
+    let landscape = headers.len() > 8;
+    let mut doc = String::new();
+    let _ = writeln!(
+        doc,
+        "#set page(paper: \"a4\", flipped: {landscape}, margin: 1.4cm, footer: context align(right, text(size: 8pt, fill: rgb(\"#64748b\"))[Page #counter(page).display(\"1 / 1\", both: true)]))"
+    );
+    let _ = writeln!(doc, "#set text(size: 9pt, fill: rgb(\"#0f172a\"))");
+    let _ = writeln!(
+        doc,
+        "#text(size: 15pt, weight: \"bold\", fill: rgb(\"#1e1b4b\"), {})",
+        typst_str(title)
+    );
+    let _ = writeln!(doc, "#v(2pt)");
+    let _ = writeln!(
+        doc,
+        "#text(size: 9pt, fill: rgb(\"#475569\"), {})",
+        typst_str(subtitle)
+    );
+    let _ = writeln!(doc, "#v(8pt)");
+
+    let align_str = aligns
+        .iter()
+        .map(|a| match a {
+            TypstAlign::Left => "left",
+            TypstAlign::Center => "center",
+            TypstAlign::Right => "right",
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let cols_str = col_widths.join(", ");
+
+    let _ = writeln!(doc, "#table(");
+    let _ = writeln!(doc, "  columns: ({cols_str}),");
+    let _ = writeln!(doc, "  align: ({align_str}),");
+    let _ = writeln!(doc, "  inset: (x: 6pt, y: 5pt),");
+    let _ = writeln!(doc, "  stroke: 0.5pt + rgb(\"#cbd5e1\"),");
+    let _ = writeln!(
+        doc,
+        "  fill: (_, y) => if y == 0 {{ rgb(\"#312e81\") }} else if calc.odd(y) {{ rgb(\"#f8fafc\") }} else {{ white }},"
+    );
+    let hdr_cells = headers
+        .iter()
+        .map(|h| format!("text(fill: white, weight: \"bold\", {})", typst_str(h)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(doc, "  table.header({hdr_cells}),");
+    for row in rows {
+        let line = row.iter().map(typst_cell_expr).collect::<Vec<_>>().join(", ");
+        let _ = writeln!(doc, "  {line},");
+    }
+    let _ = writeln!(doc, ")");
+    if let Some(note) = footer_note.filter(|s| !s.is_empty()) {
+        let _ = writeln!(doc, "#v(6pt)");
+        let _ = writeln!(
+            doc,
+            "#text(size: 8.5pt, fill: rgb(\"#475569\"), {})",
+            typst_str(note)
+        );
+    }
+    std::fs::write(path, doc)?;
+    Ok(path.to_string())
+}
+
+pub fn export_typst_ordered(conn: &Connection, id: i64, order: Option<&[usize]>) -> Result<String, Box<dyn Error>> {
+    let (info, _) = load(conn, id)?.ok_or("batch not found")?;
+    let path = format!("{}.typ", assessment_export_stem(&info, id));
+    export_typst_ordered_to(conn, id, order, &path)
+}
+
+pub fn export_typst_ordered_to(
+    conn: &Connection,
+    id: i64,
+    order: Option<&[usize]>,
+    path: &str,
+) -> Result<String, Box<dyn Error>> {
+    let (info, rows) = load(conn, id)?.ok_or("batch not found")?;
+    let students = load_students(conn, id)?;
+    let by_roll: HashMap<String, &StudentInfo> = students
+        .iter()
+        .map(|s| (s.roll_number.trim().to_ascii_lowercase(), s))
+        .collect();
+    let has_students = !students.is_empty();
+
+    let mut headers = vec!["#".to_string()];
+    let mut widths: Vec<&str> = vec!["auto"];
+    let mut aligns = vec![TypstAlign::Right];
+    if has_students {
+        headers.extend(["PRN".into(), "Name".into()]);
+        widths.extend(["auto", "1fr"]);
+        aligns.extend([TypstAlign::Left, TypstAlign::Left]);
+    }
+    headers.push("Roll".into());
+    widths.push("auto");
+    aligns.push(TypstAlign::Left);
+
+    for q in 0..info.questions {
+        let h = match (
+            info.co_map.get(q).and_then(|c| c.as_deref()),
+            info.max_marks.get(q).copied().flatten(),
+        ) {
+            (Some(co), Some(m)) => format!("Q{} {co} (/{})", q + 1, fmt(m)),
+            (Some(co), None) => format!("Q{} {co}", q + 1),
+            (None, Some(m)) => format!("Q{} (/{})", q + 1, fmt(m)),
+            (None, None) => format!("Q{}", q + 1),
+        };
+        headers.push(h);
+        widths.push("auto");
+        aligns.push(TypstAlign::Right);
+    }
+    let total_max = info.raw_max_total();
+    headers.push(match total_max {
+        Some(tm) => format!("Total (/{})", fmt(tm)),
+        None => "Total".into(),
+    });
+    widths.push("auto");
+    aligns.push(TypstAlign::Right);
+
+    let default_order: Vec<usize> = (0..rows.len()).collect();
+    let indices = order.unwrap_or(&default_order);
+
+    let mut q_sums = vec![0.0; info.questions];
+    let mut q_cnts = vec![0usize; info.questions];
+    let mut tot_sum = 0.0;
+    let mut tot_cnt = 0usize;
+    let mut abs_cnt = 0usize;
+    let mut t_rows = Vec::with_capacity(indices.len() + 1);
+
+    for (di, &ri) in indices.iter().enumerate() {
+        let Some((roll, marks, absent)) = rows.get(ri) else { continue };
+        let mut cells = vec![TypstCell::styled((di + 1).to_string(), TypstTone::Muted)];
+        if has_students {
+            let st = by_roll.get(&roll.trim().to_ascii_lowercase()).copied();
+            cells.push(TypstCell::plain(st.map(|s| s.prn.as_str()).unwrap_or("—")));
+            cells.push(TypstCell::plain(st.map(|s| s.name.as_str()).unwrap_or("—")));
+        }
+        cells.push(TypstCell::styled(
+            if roll.trim().is_empty() { "—" } else { roll.as_str() },
+            TypstTone::Bold,
+        ));
+        if *absent {
+            abs_cnt += 1;
+            for _ in 0..info.questions {
+                cells.push(TypstCell::styled("A", TypstTone::Absent));
+            }
+            cells.push(TypstCell::styled("Absent", TypstTone::Absent));
+        } else {
+            let has_any = marks.iter().any(|m| m.is_some());
+            for q in 0..info.questions {
+                match marks.get(q).copied().flatten() {
+                    Some(v) => {
+                        q_sums[q] += v;
+                        q_cnts[q] += 1;
+                        let over = info.max_marks.get(q).copied().flatten().is_some_and(|mx| v > mx);
+                        cells.push(TypstCell::styled(
+                            fmt(v),
+                            if over { TypstTone::Fail } else { TypstTone::Normal },
+                        ));
+                    }
+                    None => cells.push(TypstCell::styled("—", TypstTone::Muted)),
+                }
+            }
+            if has_any {
+                let tot: f64 = marks.iter().flatten().sum();
+                tot_sum += tot;
+                tot_cnt += 1;
+                let tone = match info.pass_marks {
+                    Some(p) if tot < p => TypstTone::Fail,
+                    Some(_) => TypstTone::Pass,
+                    None => TypstTone::Bold,
+                };
+                cells.push(TypstCell::styled(fmt(tot), tone));
+            } else {
+                cells.push(TypstCell::styled("—", TypstTone::Muted));
+            }
+        }
+        t_rows.push(cells);
+    }
+
+    let mut avg_row = vec![TypstCell::plain("")];
+    if has_students {
+        avg_row.push(TypstCell::plain(""));
+        avg_row.push(TypstCell::plain(""));
+    }
+    avg_row.push(TypstCell::styled("Average", TypstTone::Bold));
+    for q in 0..info.questions {
+        let s = if q_cnts[q] > 0 {
+            format!("{:.1}", q_sums[q] / q_cnts[q] as f64)
+        } else {
+            "—".into()
+        };
+        avg_row.push(TypstCell::styled(s, TypstTone::Bold));
+    }
+    avg_row.push(TypstCell::styled(
+        if tot_cnt > 0 { format!("{:.1}", tot_sum / tot_cnt as f64) } else { "—".into() },
+        TypstTone::Bold,
+    ));
+    t_rows.push(avg_row);
+
+    let title = format!("{} — {}", info.name, info.exam_name);
+    let pass_part = info
+        .pass_marks
+        .map(|p| format!(" · Pass ≥ {}", fmt(p)))
+        .unwrap_or_default();
+    let subtitle = format!(
+        "Students: {} · Marked: {} · Absent: {}{pass_part}",
+        indices.len(),
+        tot_cnt,
+        abs_cnt
+    );
+    write_typst_table(
+        path,
+        &title,
+        &subtitle,
+        &headers,
+        &widths,
+        &aligns,
+        &t_rows,
+        Some("Compile with: typst compile <file>.typ"),
+    )
+}
+
+pub fn export_consolidated_typst(
+    batch_name: &str,
+    group_id: i64,
+    has_roster: bool,
+    assessment_headers: &[String],
+    grand_hdr: &str,
+    rows: &[ConsolidatedCsvRow],
+    subtitle: &str,
+) -> Result<String, Box<dyn Error>> {
+    let path = format!("{}_{}_consolidated.typ", safe_filename(batch_name), group_id);
+    export_consolidated_typst_to(&path, batch_name, has_roster, assessment_headers, grand_hdr, rows, subtitle)
+}
+
+pub fn export_consolidated_typst_to(
+    path: &str,
+    batch_name: &str,
+    has_roster: bool,
+    assessment_headers: &[String],
+    grand_hdr: &str,
+    rows: &[ConsolidatedCsvRow],
+    subtitle: &str,
+) -> Result<String, Box<dyn Error>> {
+    let mut headers = vec!["#".to_string()];
+    let mut widths: Vec<&str> = vec!["auto"];
+    let mut aligns = vec![TypstAlign::Right];
+    if has_roster {
+        headers.extend(["PRN".into(), "Name".into()]);
+        widths.extend(["auto", "1fr"]);
+        aligns.extend([TypstAlign::Left, TypstAlign::Left]);
+    }
+    headers.push("Roll".into());
+    widths.push("auto");
+    aligns.push(TypstAlign::Left);
+    for h in assessment_headers {
+        headers.push(h.clone());
+        widths.push("auto");
+        aligns.push(TypstAlign::Right);
+    }
+    headers.extend([grand_hdr.to_string(), "Status".into()]);
+    widths.extend(["auto", "auto"]);
+    aligns.extend([TypstAlign::Right, TypstAlign::Center]);
+
+    let t_rows: Vec<Vec<TypstCell>> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut cells = vec![TypstCell::styled((i + 1).to_string(), TypstTone::Muted)];
+            if has_roster {
+                cells.push(TypstCell::plain(if r.prn.is_empty() { "—" } else { &r.prn }));
+                cells.push(TypstCell::plain(if r.name.is_empty() { "—" } else { &r.name }));
+            }
+            cells.push(TypstCell::styled(
+                if r.roll_number.trim().is_empty() { "—" } else { &r.roll_number },
+                TypstTone::Bold,
+            ));
+            for s in &r.scores {
+                if s == "A" {
+                    cells.push(TypstCell::styled("A", TypstTone::Absent));
+                } else if s.is_empty() {
+                    cells.push(TypstCell::styled("—", TypstTone::Muted));
+                } else {
+                    cells.push(TypstCell::plain(s));
+                }
+            }
+            let st_tone = match r.status.as_str() {
+                "Absent" => TypstTone::Absent,
+                "Below Pass" => TypstTone::Fail,
+                "Pass" => TypstTone::Pass,
+                "Pending" => TypstTone::Muted,
+                _ => TypstTone::Bold,
+            };
+            let gt_disp = if r.grand_total.is_empty() { "—" } else { &r.grand_total };
+            cells.push(TypstCell::styled(gt_disp, st_tone));
+            cells.push(TypstCell::styled(&r.status, st_tone));
+            cells
+        })
+        .collect();
+
+    let title = format!("{batch_name} — Consolidated Marks");
+    write_typst_table(path, &title, subtitle, &headers, &widths, &aligns, &t_rows, None)
+}
+
+pub fn export_co_attainment_typst(
+    batch_name: &str,
+    id: i64,
+    combined: bool,
+    target_pct: f64,
+    rows: &[CoCsvRow],
+    subtitle: &str,
+) -> Result<String, Box<dyn Error>> {
+    let path = if combined {
+        format!("{}_{}_combined_co_attainment.typ", safe_filename(batch_name), id)
+    } else {
+        format!("{}_{}_co_attainment.typ", safe_filename(batch_name), id)
+    };
+    export_co_attainment_typst_to(&path, batch_name, combined, target_pct, rows, subtitle)
+}
+
+pub fn export_co_attainment_typst_to(
+    path: &str,
+    batch_name: &str,
+    combined: bool,
+    target_pct: f64,
+    rows: &[CoCsvRow],
+    subtitle: &str,
+) -> Result<String, Box<dyn Error>> {
+    let target_hdr = format!("Attained (≥{}%)", fmt(target_pct));
+    let headers = vec![
+        "CO".into(),
+        "Questions".into(),
+        "Max".into(),
+        "Present".into(),
+        "Absent".into(),
+        "Class Avg".into(),
+        target_hdr,
+        "Attain %".into(),
+        "Level".into(),
+    ];
+    let widths = ["auto", "1fr", "auto", "auto", "auto", "auto", "auto", "auto", "auto"];
+    let aligns = [
+        TypstAlign::Left,
+        TypstAlign::Left,
+        TypstAlign::Right,
+        TypstAlign::Right,
+        TypstAlign::Right,
+        TypstAlign::Right,
+        TypstAlign::Right,
+        TypstAlign::Right,
+        TypstAlign::Center,
+    ];
+    let t_rows: Vec<Vec<TypstCell>> = rows
+        .iter()
+        .map(|r| {
+            let avg_s = match (r.avg_marks, r.avg_pct) {
+                (Some(a), Some(p)) => format!("{a:.1} ({p:.1}%)"),
+                (Some(a), None) => format!("{a:.1}"),
+                _ => "—".into(),
+            };
+            let att_tone = match r.attainment_pct {
+                Some(p) if p + 1e-9 >= target_pct => TypstTone::Pass,
+                Some(_) => TypstTone::Fail,
+                None => TypstTone::Muted,
+            };
+            let lvl_tone = match r.level {
+                Some(3) | Some(2) => TypstTone::Pass,
+                Some(1) => TypstTone::Absent,
+                Some(_) => TypstTone::Fail,
+                None => TypstTone::Muted,
+            };
+            vec![
+                TypstCell::styled(&r.co, TypstTone::Bold),
+                TypstCell::plain(&r.questions),
+                TypstCell::plain(r.max_marks.map(fmt).unwrap_or_else(|| "Missing".into())),
+                TypstCell::plain(r.present.to_string()),
+                TypstCell::plain(r.absent.to_string()),
+                TypstCell::plain(avg_s),
+                TypstCell::plain(format!("{}/{}", r.attained_count, r.present)),
+                TypstCell::styled(
+                    r.attainment_pct.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "—".into()),
+                    att_tone,
+                ),
+                TypstCell::styled(
+                    r.level.map(|l| format!("Level {l}")).unwrap_or_else(|| "—".into()),
+                    lvl_tone,
+                ),
+            ]
+        })
+        .collect();
+    let title = if combined {
+        format!("{batch_name} — Combined CO Attainment")
+    } else {
+        format!("{batch_name} — CO Attainment")
+    };
+    write_typst_table(
+        path,
+        &title,
+        subtitle,
+        &headers,
+        &widths,
+        &aligns,
+        &t_rows,
+        Some("Levels: L3 ≥ 70%, L2 ≥ 60%, L1 ≥ 50%, L0 < 50% (Absent students excluded)"),
+    )
+}
+
+pub fn export_query_typst(records: &[&QueryRecord]) -> Result<String, Box<dyn Error>> {
+    export_query_typst_to(records, "marks_query.typ")
+}
+
+pub fn export_query_typst_to(records: &[&QueryRecord], path: &str) -> Result<String, Box<dyn Error>> {
+    let max_q = records.iter().map(|r| r.marks.len()).max().unwrap_or(0);
+    let mut headers = vec!["Batch".into(), "PRN".into(), "Name".into(), "Roll".into()];
+    let mut widths: Vec<&str> = vec!["auto", "auto", "1fr", "auto"];
+    let mut aligns = vec![TypstAlign::Left, TypstAlign::Left, TypstAlign::Left, TypstAlign::Left];
+    for q in 1..=max_q {
+        headers.push(format!("Q{q}"));
+        widths.push("auto");
+        aligns.push(TypstAlign::Right);
+    }
+    headers.extend(["Total".into(), "Status".into()]);
+    widths.extend(["auto", "auto"]);
+    aligns.extend([TypstAlign::Right, TypstAlign::Center]);
+
+    let t_rows: Vec<Vec<TypstCell>> = records
+        .iter()
+        .map(|r| {
+            let batch_lbl = if r.exam_name.is_empty() || r.exam_name == DEFAULT_EXAM_NAME {
+                r.batch_name.clone()
+            } else {
+                format!("{} · {}", r.batch_name, r.exam_name)
+            };
+            let mut cells = vec![
+                TypstCell::plain(batch_lbl),
+                TypstCell::plain(if r.prn.is_empty() { "—" } else { &r.prn }),
+                TypstCell::plain(if r.name.is_empty() { "—" } else { &r.name }),
+                TypstCell::styled(if r.roll_number.is_empty() { "—" } else { &r.roll_number }, TypstTone::Bold),
+            ];
+            if r.absent {
+                for _ in 0..max_q {
+                    cells.push(TypstCell::styled("A", TypstTone::Absent));
+                }
+                cells.push(TypstCell::styled("A", TypstTone::Absent));
+                cells.push(TypstCell::styled("Absent", TypstTone::Absent));
+            } else {
+                for q in 0..max_q {
+                    match r.marks.get(q).copied().flatten() {
+                        Some(v) => cells.push(TypstCell::plain(fmt(v))),
+                        None => cells.push(TypstCell::styled("—", TypstTone::Muted)),
+                    }
+                }
+                let status = if r.is_below_pass() {
+                    "Below Pass"
+                } else if r.is_passed() {
+                    "Pass"
+                } else if r.has_marks {
+                    "Entered"
+                } else {
+                    "Pending"
+                };
+                let tone = match status {
+                    "Below Pass" => TypstTone::Fail,
+                    "Pass" => TypstTone::Pass,
+                    "Entered" => TypstTone::Bold,
+                    _ => TypstTone::Muted,
+                };
+                cells.push(TypstCell::styled(
+                    if r.has_marks { fmt(r.total) } else { "—".into() },
+                    tone,
+                ));
+                cells.push(TypstCell::styled(status, tone));
+            }
+            cells
+        })
+        .collect();
+
+    let subtitle = format!("Matched records: {}", records.len());
+    write_typst_table(
+        path,
+        "Marks Query Report",
+        &subtitle,
+        &headers,
+        &widths,
+        &aligns,
+        &t_rows,
+        None,
+    )
+}
+
+pub fn export_student_typst(rec: &QueryRecord) -> Result<String, Box<dyn Error>> {
+    let roll_part = if rec.roll_number.trim().is_empty() {
+        format!("row_{}", rec.row_idx + 1)
+    } else {
+        safe_filename(rec.roll_number.trim())
+    };
+    let path = format!("{}_{}_marksheet.typ", safe_filename(&rec.batch_name), roll_part);
+    export_student_typst_to(rec, &path)
+}
+
+pub fn export_student_typst_to(rec: &QueryRecord, path: &str) -> Result<String, Box<dyn Error>> {
+    let has_co = rec.co_map.iter().any(|c| c.is_some());
+    let has_max = rec.max_marks.iter().any(|m| m.is_some());
+    let mut headers = vec!["Question".to_string()];
+    let mut widths: Vec<&str> = vec!["1fr"];
+    let mut aligns = vec![TypstAlign::Left];
+    if has_co {
+        headers.push("CO".into());
+        widths.push("auto");
+        aligns.push(TypstAlign::Center);
+    }
+    headers.push("Marks".into());
+    widths.push("auto");
+    aligns.push(TypstAlign::Right);
+    if has_max {
+        headers.push("Max".into());
+        widths.push("auto");
+        aligns.push(TypstAlign::Right);
+    }
+
+    let mut t_rows = Vec::with_capacity(rec.marks.len() + 1);
+    for (qi, m_opt) in rec.marks.iter().enumerate() {
+        let mut cells = vec![TypstCell::styled(format!("Q{}", qi + 1), TypstTone::Bold)];
+        if has_co {
+            let co = rec.co_map.get(qi).and_then(|c| c.as_deref()).unwrap_or("—");
+            cells.push(TypstCell::plain(co));
+        }
+        let max_opt = rec.max_marks.get(qi).copied().flatten();
+        if rec.absent {
+            cells.push(TypstCell::styled("A", TypstTone::Absent));
+        } else if let Some(v) = m_opt {
+            let over = max_opt.is_some_and(|mx| *v > mx);
+            cells.push(TypstCell::styled(fmt(*v), if over { TypstTone::Fail } else { TypstTone::Normal }));
+        } else {
+            cells.push(TypstCell::styled("—", TypstTone::Muted));
+        }
+        if has_max {
+            cells.push(TypstCell::styled(
+                max_opt.map(fmt).unwrap_or_else(|| "—".into()),
+                TypstTone::Muted,
+            ));
+        }
+        t_rows.push(cells);
+    }
+
+    let total_max: Option<f64> = if !rec.max_marks.is_empty() {
+        rec.max_marks.iter().copied().collect::<Option<Vec<_>>>().map(|v| v.into_iter().sum())
+    } else {
+        None
+    };
+    let mut tot_row = vec![TypstCell::styled("Total", TypstTone::Bold)];
+    if has_co {
+        tot_row.push(TypstCell::plain(""));
+    }
+    let (tot_str, tot_tone) = if rec.absent {
+        ("Absent".into(), TypstTone::Absent)
+    } else if !rec.has_marks {
+        ("—".into(), TypstTone::Muted)
+    } else if rec.is_below_pass() {
+        (fmt(rec.total), TypstTone::Fail)
+    } else if rec.is_passed() {
+        (fmt(rec.total), TypstTone::Pass)
+    } else {
+        (fmt(rec.total), TypstTone::Bold)
+    };
+    tot_row.push(TypstCell::styled(tot_str, tot_tone));
+    if has_max {
+        tot_row.push(TypstCell::styled(
+            total_max.map(fmt).unwrap_or_else(|| "—".into()),
+            TypstTone::Bold,
+        ));
+    }
+    t_rows.push(tot_row);
+
+    let exam_tag = if rec.exam_name.is_empty() || rec.exam_name == DEFAULT_EXAM_NAME {
+        String::new()
+    } else {
+        format!(" · {}", rec.exam_name)
+    };
+    let title = format!("Student Marksheet — {}{exam_tag}", rec.batch_name);
+    let mut parts = Vec::new();
+    if !rec.name.is_empty() {
+        parts.push(format!("Name: {}", rec.name));
+    }
+    if !rec.prn.is_empty() {
+        parts.push(format!("PRN: {}", rec.prn));
+    }
+    if !rec.roll_number.trim().is_empty() {
+        parts.push(format!("Roll: {}", rec.roll_number.trim()));
+    }
+    let subtitle = parts.join(" · ");
+    write_typst_table(path, &title, &subtitle, &headers, &widths, &aligns, &t_rows, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1428,5 +2091,79 @@ mod tests {
         let _ = std::fs::remove_file(&out);
         assert!(txt.contains("PRN,Name,Roll Number,Mid Sem (/20),Practicals (/20),Grand Total,Status"));
         assert!(txt.contains("231001,Aarav,101,16,18,34,Pass"));
+    }
+
+    #[test]
+    fn typst_exports_generate_valid_documents_with_escaped_text() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch_with_exam(
+            &conn,
+            "CSDS-A #1",
+            "Mid Sem",
+            2,
+            3,
+            Some(12.0),
+            &[Some(10.0), Some(10.0)],
+        )
+        .unwrap();
+        set_co_map(&conn, id, &[Some("CO1".into()), Some("CO2".into())]).unwrap();
+        import_students(
+            &conn,
+            id,
+            &[
+                StudentInfo { prn: "231001".into(), name: "Aarav \"A\" *Sharma*".into(), roll_number: "101".into() },
+                StudentInfo { prn: "231002".into(), name: "Diya #Patel$".into(), roll_number: "102".into() },
+                StudentInfo { prn: "231003".into(), name: "Rohan Verma".into(), roll_number: "103".into() },
+            ],
+        )
+        .unwrap();
+        set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        set_mark(&conn, id, 0, 2, Some(7.0)).unwrap();
+        set_mark(&conn, id, 1, 1, Some(3.0)).unwrap();
+        set_mark(&conn, id, 1, 2, Some(4.0)).unwrap();
+        set_absent(&conn, id, 2, true).unwrap();
+
+        let dir = std::env::temp_dir();
+        let p_assess = dir.join(format!("typst_assess_{}.typ", std::process::id()));
+        export_typst_ordered_to(&conn, id, None, p_assess.to_str().unwrap()).unwrap();
+        let assess_txt = std::fs::read_to_string(&p_assess).unwrap();
+        let _ = std::fs::remove_file(&p_assess);
+        assert!(assess_txt.contains("#table("));
+        assert!(assess_txt.contains("table.header("));
+        assert!(assess_txt.contains("Q1 CO1 (/10)"));
+        assert!(assess_txt.contains("Aarav \\\"A\\\" *Sharma*"));
+        assert!(assess_txt.contains("Diya #Patel$"));
+        assert!(assess_txt.contains("Average"));
+        assert!(assess_txt.contains("#dc2626")); // below-pass red
+
+        let p_con = dir.join(format!("typst_con_{}.typ", std::process::id()));
+        export_consolidated_typst_to(
+            p_con.to_str().unwrap(),
+            "CSDS-A",
+            true,
+            &["Mid Sem (/20)".into()],
+            "Grand (/20)",
+            &[ConsolidatedCsvRow {
+                prn: "231001".into(),
+                name: "Aarav".into(),
+                roll_number: "101".into(),
+                scores: vec!["15".into()],
+                grand_total: "15".into(),
+                status: "Pass".into(),
+            }],
+            "Students: 1",
+        )
+        .unwrap();
+        let con_txt = std::fs::read_to_string(&p_con).unwrap();
+        let _ = std::fs::remove_file(&p_con);
+        assert!(con_txt.contains("CSDS-A — Consolidated Marks"));
+        assert!(con_txt.contains("#15803d"));
+
+        let (_, recs) = load_all_records(&conn).unwrap();
+        let p_stu = dir.join(format!("typst_stu_{}.typ", std::process::id()));
+        export_student_typst_to(&recs[0], p_stu.to_str().unwrap()).unwrap();
+        let stu_txt = std::fs::read_to_string(&p_stu).unwrap();
+        let _ = std::fs::remove_file(&p_stu);
+        assert!(stu_txt.contains("Student Marksheet"));
     }
 }
