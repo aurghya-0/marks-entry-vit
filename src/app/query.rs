@@ -612,6 +612,12 @@ impl App {
                     self.student_view.q_scroll = (self.student_view.q_scroll + 1).min(nq - 1);
                 }
             }
+            KeyCode::Char('g') => self.student_view.q_scroll = 0,
+            KeyCode::Char('G') => self.student_view.q_scroll = nq.saturating_sub(1),
+            KeyCode::PageUp => self.student_view.q_scroll = self.student_view.q_scroll.saturating_sub(10),
+            KeyCode::PageDown => {
+                self.student_view.q_scroll = (self.student_view.q_scroll + 10).min(nq.saturating_sub(1))
+            }
             KeyCode::Char('x' | 'X') => {
                 if self.student_view.current().is_some() {
                     self.modal = Some(Modal::ExportMenu {

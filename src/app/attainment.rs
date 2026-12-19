@@ -13,18 +13,21 @@ impl App {
         }
     }
 
+    /// Number of rows in the CO attainment table.
+    pub(super) fn attain_rows(&self) -> usize {
+        match &self.attain_mode {
+            AttainMode::Combined { report, .. } => report.stats.len(),
+            AttainMode::Assessment => self.grid.as_ref().map(|g| g.co_report().stats.len()).unwrap_or(0),
+        }
+    }
+
     pub(super) fn key_attainment(&mut self, key: KeyEvent) {
         let is_combined = matches!(self.attain_mode, AttainMode::Combined { .. });
-        let n_cos = match &self.attain_mode {
-            AttainMode::Combined { report, .. } => report.stats.len(),
-            AttainMode::Assessment => match self.grid.as_ref() {
-                Some(g) => g.co_report().stats.len(),
-                None => {
-                    self.screen = Screen::Menu;
-                    return;
-                }
-            },
-        };
+        if !is_combined && self.grid.is_none() {
+            self.screen = Screen::Menu;
+            return;
+        }
+        let n_cos = self.attain_rows();
         match key.code {
             KeyCode::Esc | KeyCode::Char('q' | 'Q') => match &self.attain_mode {
                 AttainMode::Combined { group, return_to, .. } => {
@@ -44,6 +47,10 @@ impl App {
                     self.attain_sel = (self.attain_sel + 1).min(n_cos - 1);
                 }
             }
+            KeyCode::Char('g') | KeyCode::Home => self.attain_sel = 0,
+            KeyCode::Char('G') | KeyCode::End => self.attain_sel = n_cos.saturating_sub(1),
+            KeyCode::PageUp => self.attain_sel = self.attain_sel.saturating_sub(10),
+            KeyCode::PageDown => self.attain_sel = (self.attain_sel + 10).min(n_cos.saturating_sub(1)),
             KeyCode::Left | KeyCode::Char('-') => self.adjust_co_target(-5.0),
             KeyCode::Right | KeyCode::Char('+' | '=') => self.adjust_co_target(5.0),
             KeyCode::Char('t' | 'T' | 'p' | 'P') => self.open_co_target_modal(),

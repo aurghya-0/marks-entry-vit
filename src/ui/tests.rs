@@ -241,3 +241,42 @@
         assert!(con_txt.contains("Below"));
         assert!(con_txt.contains("Pass"));
     }
+    #[test]
+    fn mouse_click_selects_grid_cell_and_wheel_moves_rows() {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "Quiz 1", 2, 3, Some(10.0), &[Some(10.0), Some(10.0)]).unwrap();
+        for i in 0..3 {
+            db::set_roll(&conn, id, i, &format!("23BCE00{}", i + 1)).unwrap();
+        }
+        let mut app = App::new(conn);
+        app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+
+        let mut term = Terminal::new(TestBackend::new(110, 24)).unwrap();
+        let _ = term.draw(|f| draw(f, &mut app)).unwrap();
+        let hit = app.grid.as_ref().unwrap().hit.clone();
+        assert!(hit.cols.len() >= 3);
+        let (x, _, col) = hit.cols[2];
+        let y = hit.rows.y + 3; // header separator + two student rows
+        app.on_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.row, 2);
+        assert_eq!(g.col, col);
+
+        app.on_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.grid.as_ref().unwrap().row, 1);
+    }

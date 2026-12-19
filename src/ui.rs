@@ -1,4 +1,4 @@
-use crate::app::{App, AttainMode, Grid, Modal, Screen, SortDir, SortField, SortOrder, ABSENT};
+use crate::app::{App, AttainMode, Grid, GridHit, Modal, Screen, SortDir, SortField, SortOrder, ABSENT};
 use crate::db;
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -23,5 +23,5 @@ mod student;
 #[cfg(test)]
 mod tests;
 
-pub use common::init_theme;
+pub use common::{init_ui, is_light, set_light};
 pub use render::draw;

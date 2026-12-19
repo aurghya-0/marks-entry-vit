@@ -7,7 +7,7 @@ Run tests: `cargo test`.
 
 Full-screen terminal UI (ratatui). Run it from any folder; it creates `marks.db` and exports via a unified export menu (`x`, or `Ctrl+X` in Marks Query) offering CSV, PDF reports via Typst (keeps `.typ` only if `typst` is not installed on your `PATH`), and the VIT **FF: 876** acknowledgement form.
 
-The color palette adapts to your terminal theme (light or dark, detected from the terminal background, with `COLORFGBG` as a hint). Override the detection with `MARKS_THEME=light` or `MARKS_THEME=dark`.
+The color palette adapts to your terminal theme (light or dark, detected from the terminal background, with `COLORFGBG` as a hint). Press `t` on the main menu to toggle and remember the theme, override the detection with `MARKS_THEME=light` or `MARKS_THEME=dark`, use `NO_COLOR=1` for a monochrome UI, or `MARKS_ASCII=1` if your terminal can't render emoji.
 
 ## Project Structure
 
@@ -39,7 +39,7 @@ src/
 │   └── tests.rs            # Database/export tests
 ├── ui.rs                   # UI module root and `draw` re-export
 └── ui/
-    ├── common.rs           # Shared colors, help lines, and layout helpers
+    ├── common.rs           # Shared palette/theme, glyphs, help lines, and layout helpers
     ├── render.rs           # Top-level frame, header, body, footer, and modals
     ├── menu.rs             # Main menu and setup screens
     ├── list.rs             # Saved batches list
@@ -77,6 +77,7 @@ exports/
   - **NBA/OBE Attainment Level** (`Level 3` ≥ 70%, `Level 2` ≥ 60%, `Level 1` ≥ 50%, `Level 0` < 50%), plus overall average attainment and mean level, with CSV/Typst export via `x`
 - **Marks query** (`m` on Main Menu, or `/` in Saved batches / Assessment view): search across assessments by Roll Number, PRN, or Name, filter by assessment, pass/fail/absent status, or total marks range, sort results, jump directly into an assessment (`Enter`), or open the export menu (`Ctrl+X`) for `marks_query.csv` / `marks_query.typ` (+ `.pdf`).
 - **Student marksheet** (`s` on Main Menu, or `Enter`/`s` on any row in Assessment view): displays one student's marksheet privately (Name, PRN, Roll Number, question-wise marks/COs vs max, total, and Pass/Below Pass/Absent badge) without showing other students' scores, with Typst export via `x`.
+- **Navigation & mouse**: arrows everywhere, `g`/`G` for the first/last row, `PgUp`/`PgDn` to page through long grids and lists, and mouse support (click a cell in the marks grid to jump to it, scroll with the wheel).
 - `Ctrl+C` quits. Unfinished batches show "N empty" in the list; open one and press `e` to carry on.
 
 ## Screenshots

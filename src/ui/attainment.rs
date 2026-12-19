@@ -37,7 +37,7 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
         .border_style(Style::new().fg(pal().grid_line))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            format!(" 📊 CO Attainment · {title_name} "),
+            format!(" {} CO Attainment · {title_name} ", icon("📊", "%")),
             Style::new().fg(pal().accent).bold(),
         ));
     let sum_inner = summary_block.inner(summary_area);
@@ -102,7 +102,7 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
-        .title(Span::styled(" 🎯 Course Outcome Breakdown ", Style::new().fg(pal().accent).bold()));
+        .title(Span::styled(format!(" {} Course Outcome Breakdown ", icon("🎯", "!")), Style::new().fg(pal().accent).bold()));
 
     if rep.stats.is_empty() {
         let empty_msg = if is_combined {
@@ -194,7 +194,7 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
                     Cell::from(lvl_str).style(lvl_style),
                 ]);
                 if i == sel {
-                    row.style(Style::new().bg(pal().sel_row_bg))
+                    row.style(sel_row())
                 } else {
                     row
                 }

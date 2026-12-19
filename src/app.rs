@@ -12,13 +12,15 @@ mod sort;
 mod tests;
 
 pub use analysis::{compute_batch_co_report, AttainMode, BatchHubState, ConsolidatedState};
-pub use grid::{CoReport, Grid};
+pub use grid::{CoReport, Grid, GridHit};
 pub use model::{Action, ExportAction, ExportItem, Modal, Screen, Setup, UndoOp, ABSENT};
 pub use query::{QueryState, StudentViewState};
 pub use sort::{SortDir, SortField, SortOrder};
 
 use crate::db::{self, BatchGroupInfo};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::widgets::TableState;
 use rusqlite::Connection;
 
@@ -134,8 +136,109 @@ impl App {
         }
     }
 
-    fn run_action(&mut self, action: Action) {
-        match action {
+    /// Mouse wheel scrolls the active list/grid; a left click selects a cell in the marks grid.
+    pub fn on_mouse(&mut self, mouse: MouseEvent) {
+        match mouse.kind {
+            MouseEventKind::ScrollUp => self.scroll(-1),
+            MouseEventKind::ScrollDown => self.scroll(1),
+            MouseEventKind::Down(MouseButton::Left) => self.click_at(mouse.column, mouse.row),
+            _ => {}
+        }
+    }
+
+    fn scroll(&mut self, delta: isize) {
+        fn step(cur: usize, delta: isize, len: usize) -> usize {
+            if len == 0 {
+                return 0;
+            }
+            (cur as isize + delta).clamp(0, len as isize - 1) as usize
+        }
+        if let Some(modal) = &mut self.modal {
+            match modal {
+                Modal::ExportMenu { sel, items, .. } => *sel = step(*sel, delta, items.len()),
+                Modal::AckIdChoice { sel, .. } => *sel = step(*sel, delta, 4),
+                Modal::Ff876Identifiers { focus, .. } => *focus = step(*focus, delta, 2),
+                _ => {}
+            }
+            return;
+        }
+        match self.screen {
+            Screen::Menu => self.menu_sel = step(self.menu_sel, delta, 5),
+            Screen::List => {
+                let sel = self.list_state.selected().unwrap_or(0);
+                self.list_state.select(Some(step(sel, delta, self.batches.len())));
+            }
+            Screen::Batch => {
+                if let Some(hub) = self.batch_hub.as_mut() {
+                    let sel = hub.table_state.selected().unwrap_or(0);
+                    hub.table_state.select(Some(step(sel, delta, hub.assessments.len())));
+                }
+            }
+            Screen::View | Screen::Entry => {
+                if self.screen == Screen::Entry {
+                    if let Some(g) = self.grid.as_mut() {
+                        g.flush_cell_edit();
+                    }
+                    self.commit_current();
+                }
+                if let Some(g) = self.grid.as_mut() {
+                    g.row = step(g.row, delta, g.order.len());
+                }
+            }
+            Screen::Consolidated => {
+                if let Some(cs) = self.consolidated.as_mut() {
+                    cs.row = step(cs.row, delta, cs.order.len());
+                    cs.table_state.select(Some(cs.row));
+                }
+            }
+            Screen::Attainment => self.attain_sel = step(self.attain_sel, delta, self.attain_rows()),
+            Screen::Query => {
+                self.query.sel = step(self.query.sel, delta, self.query.filtered.len());
+                self.query.table_state.select(Some(self.query.sel));
+            }
+            Screen::Student => {
+                if !self.student_view.typing_lookup {
+                    let nq = self.student_view.current().map(|r| r.marks.len()).unwrap_or(0);
+                    self.student_view.q_scroll = step(self.student_view.q_scroll, delta, nq);
+                }
+            }
+            Screen::Setup => {}
+        }
+    }
+
+    fn click_at(&mut self, x: u16, y: u16) {
+        if self.modal.is_some() || !matches!(self.screen, Screen::View | Screen::Entry) {
+            return;
+        }
+        let Some(g) = self.grid.as_ref() else { return };
+        let hit = &g.hit;
+        if !hit.rows.contains((x, y).into()) {
+            return;
+        }
+        // The table's rows start with the header separator line at index 0.
+        let line = hit.offset + (y - hit.rows.y) as usize;
+        let Some(di) = line.checked_sub(1) else { return };
+        if di >= g.order.len() {
+            return;
+        }
+        let Some(&(_, _, col)) = hit.cols.iter().find(|(x0, x1, _)| x >= *x0 && x < *x1) else {
+            return;
+        };
+        let entry = self.screen == Screen::Entry;
+        let before = (g.row, g.col);
+        if let Some(g) = self.grid.as_mut() {
+            if entry {
+                g.flush_cell_edit();
+            }
+            g.row = di;
+            g.col = col.min(g.ncols().saturating_sub(1));
+        }
+        if entry && before != (di, col) {
+            self.commit_cell(before.0, before.1);
+        }
+    }
+
+    fn run_action(&mut self, action: Action) {        match action {
             Action::Delete(id) => {
                 let gid = self.batch_hub.as_ref().map(|h| h.group.id);
                 match db::delete(&self.conn, id) {

@@ -31,7 +31,7 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
             .collect();
         banner_lines.push(
             Line::from(vec![
-                Span::styled("🎓 VIT ", Style::new().fg(pal().accent_alt).bold()),
+                Span::styled(format!("{} VIT ", icon("🎓", "@")), Style::new().fg(pal().accent_alt).bold()),
                 Span::styled("Exam Marks Entry & Review", Style::new().fg(pal().muted)),
             ])
             .alignment(Alignment::Center),
@@ -39,7 +39,7 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
         f.render_widget(Paragraph::new(banner_lines), banner_rect);
 
         let stats_line = Line::from(vec![
-            Span::styled("📚 Batches: ", Style::new().fg(pal().muted)),
+            Span::styled(format!("{} Batches: ", icon("📚", "#")), Style::new().fg(pal().muted)),
             Span::styled(total_batches.to_string(), Style::new().fg(pal().fg).bold()),
             Span::styled("   ✅ Complete: ", Style::new().fg(pal().muted)),
             Span::styled(complete_batches.to_string(), Style::new().fg(pal().pass_fg).bold()),
@@ -64,12 +64,12 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
         1 => "1 saved".to_string(),
         n => format!("{n} saved"),
     };
-    let entries = [
-        ("n", "📝 New entry", "Create a batch"),
-        ("v", "📚 View saved batches", view_badge.as_str()),
-        ("m", "🔍 Marks query", "Search & filter"),
-        ("s", "🎓 Student marksheet", "Single-student view"),
-        ("q", "🚪 Quit", "Exit"),
+    let entries: [(&str, String, &str); 5] = [
+        ("n", format!("{} New entry", icon("📝", "*")), "Create a batch"),
+        ("v", format!("{} View saved batches", icon("📚", "#")), view_badge.as_str()),
+        ("m", format!("{} Marks query", icon("🔍", "?")), "Search & filter"),
+        ("s", format!("{} Student marksheet", icon("🎓", "@")), "Single-student view"),
+        ("q", format!("{} Quit", icon("🚪", "x")), "Exit"),
     ];
     let items = entries.iter().enumerate().map(|(i, (key, title, desc))| {
         let selected = app.menu_sel == i;
@@ -94,13 +94,13 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
 
     let list = List::new(items)
         .highlight_symbol("▶ ")
-        .highlight_style(Style::new().fg(on(pal().accent)).bg(pal().accent))
+        .highlight_style(hl())
         .block(
             Block::bordered()
                 .border_type(BorderType::Rounded)
                 .border_style(Style::new().fg(pal().accent))
                 .padding(Padding::horizontal(1))
-                .title(" 📋 Main Menu "),
+                .title(format!(" {} Main Menu ", icon("📋", "="))),
         );
     let mut st = ListState::default().with_selected(Some(app.menu_sel));
     f.render_stateful_widget(list, menu_area, &mut st);
@@ -114,7 +114,7 @@ pub(super) fn draw_setup(f: &mut Frame, area: Rect, app: &App) {
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
-        .title(" 📝 New Entry · Create a Batch ");
+        .title(format!(" {} New Entry · Create a Batch ", icon("📝", "*")));
     let inner = outer.inner(r);
     f.render_widget(outer, r);
     let [intro_rect, row1, row2, row3, row4, _spacer, footer_rect] = Layout::vertical([
@@ -151,12 +151,12 @@ pub(super) fn draw_setup(f: &mut Frame, area: Rect, app: &App) {
         let focused = app.setup.focus == i;
         let style = if focused { Style::new().fg(pal().accent_alt) } else { Style::new().fg(pal().muted) };
         let toggle_text = if app.setup.fields[3] == "y" {
-            "✅ Yes (set Q1..Qn next)"
+            format!("{} Yes (set Q1..Qn next)", icon("✅", "+"))
         } else {
-            "⬜ No (Ctrl+M later)"
+            format!("{} No (Ctrl+M later)", icon("⬜", "[ ]"))
         };
         let (text, placeholder_shown) = if i == 3 {
-            (toggle_text, false)
+            (toggle_text.as_str(), false)
         } else if app.setup.fields[i].is_empty() {
             (placeholder, true)
         } else {

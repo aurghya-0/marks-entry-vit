@@ -1,4 +1,5 @@
 ﻿use crate::db::{self, BatchInfo, Row, StudentInfo};
+use ratatui::layout::Rect;
 use ratatui::widgets::TableState;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -30,6 +31,21 @@ pub struct Grid {
     pub students: HashMap<String, StudentInfo>,
     pub undo_stack: Vec<UndoOp>,
     pub edit_origin: Option<(usize, usize, String)>,
+    /// Where the table rows/columns were last drawn, for mouse hit-testing.
+    pub hit: GridHit,
+    /// Rows visible on screen (used by PgUp/PgDn).
+    pub page: usize,
+}
+
+/// Geometry recorded during drawing so a mouse click maps back to a cell.
+#[derive(Clone, Debug, Default)]
+pub struct GridHit {
+    /// Content area of the table rows (below the header).
+    pub rows: Rect,
+    /// Index of the first rendered row (ratatui scroll offset).
+    pub offset: usize,
+    /// Column spans: `(x start, x end, grid column)`.
+    pub cols: Vec<(u16, u16, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -104,6 +120,8 @@ impl Grid {
             students: HashMap::new(),
             undo_stack: Vec::new(),
             edit_origin: None,
+            hit: GridHit::default(),
+            page: 10,
         }
     }
 

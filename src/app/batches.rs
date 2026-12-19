@@ -27,6 +27,10 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') if n > 0 => self.list_state.select(Some((sel + 1).min(n - 1))),
             KeyCode::Home if n > 0 => self.list_state.select(Some(0)),
             KeyCode::End if n > 0 => self.list_state.select(Some(n - 1)),
+            KeyCode::Char('g') if n > 0 => self.list_state.select(Some(0)),
+            KeyCode::Char('G') if n > 0 => self.list_state.select(Some(n - 1)),
+            KeyCode::PageUp if n > 0 => self.list_state.select(Some(sel.saturating_sub(10))),
+            KeyCode::PageDown if n > 0 => self.list_state.select(Some((sel + 10).min(n - 1))),
             KeyCode::Enter => {
                 if let Some(gid) = self.selected_batch() {
                     self.open_batch(gid);
@@ -128,6 +132,10 @@ impl App {
             }
             KeyCode::Up | KeyCode::Char('k') if n > 0 => hub.table_state.select(Some(sel.saturating_sub(1))),
             KeyCode::Down | KeyCode::Char('j') if n > 0 => hub.table_state.select(Some((sel + 1).min(n - 1))),
+            KeyCode::Char('g') if n > 0 => hub.table_state.select(Some(0)),
+            KeyCode::Char('G') if n > 0 => hub.table_state.select(Some(n - 1)),
+            KeyCode::PageUp if n > 0 => hub.table_state.select(Some(sel.saturating_sub(10))),
+            KeyCode::PageDown if n > 0 => hub.table_state.select(Some((sel + 10).min(n - 1))),
             KeyCode::Enter => {
                 if let Some(a) = selected_exam {
                     self.view_sort = None;
@@ -265,6 +273,14 @@ impl App {
             KeyCode::PageDown if n > 0 => {
                 cs.row = (cs.row + 10).min(n - 1);
                 cs.table_state.select(Some(cs.row));
+            }
+            KeyCode::Char('g') | KeyCode::Home if n > 0 => {
+                cs.row = 0;
+                cs.table_state.select(Some(0));
+            }
+            KeyCode::Char('G') | KeyCode::End if n > 0 => {
+                cs.row = n - 1;
+                cs.table_state.select(Some(n - 1));
             }
             KeyCode::Left | KeyCode::Char('h') => cs.col_off = cs.col_off.saturating_sub(1),
             KeyCode::Right | KeyCode::Char('l') => {
@@ -520,8 +536,10 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => g.row = (g.row + 1).min(g.order.len().saturating_sub(1)),
             KeyCode::Left | KeyCode::Char('h') => g.col = g.col.saturating_sub(1),
             KeyCode::Right | KeyCode::Char('l') => g.col = (g.col + 1).min(g.ncols() - 1),
-            KeyCode::PageUp => g.row = g.row.saturating_sub(10),
-            KeyCode::PageDown => g.row = (g.row + 10).min(g.order.len().saturating_sub(1)),
+            KeyCode::Char('g') => g.row = 0,
+            KeyCode::Char('G') => g.row = g.order.len().saturating_sub(1),
+            KeyCode::PageUp => g.row = g.row.saturating_sub(g.page),
+            KeyCode::PageDown => g.row = (g.row + g.page).min(g.order.len().saturating_sub(1)),
             KeyCode::Home => g.col = 0,
             KeyCode::End => g.col = g.ncols() - 1,
             KeyCode::Char('r' | 'R') => self.toggle_view_sort(SortField::Roll),

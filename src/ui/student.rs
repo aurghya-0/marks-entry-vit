@@ -12,7 +12,7 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(pal().accent_alt))
             .padding(Padding::horizontal(1))
-            .title(Span::styled(" 🔍 Find Student ", Style::new().fg(pal().accent_alt).bold()));
+            .title(Span::styled(format!(" {} Find Student ", icon("🔍", "?")), Style::new().fg(pal().accent_alt).bold()));
         let line = Line::from(vec![
             Span::styled("Roll / PRN / Name: ", Style::new().fg(pal().muted)),
             Span::styled(format!("{}▏", sv.lookup), Style::new().fg(pal().accent_alt).bold()),
@@ -28,7 +28,7 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(pal().grid_line))
             .padding(Padding::horizontal(1))
-            .title(" 🎓 Student Marksheet ");
+            .title(format!(" {} Student Marksheet ", icon("🎓", "@")));
         let msg = if sv.records.is_empty() {
             "No saved student records yet. Create a batch first."
         } else {
@@ -55,7 +55,7 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
     } else {
         format!(" · {}", rec.exam_name)
     };
-    let card_title = format!(" 🎓 Student Marksheet · {}{exam_tag}{pos_label}", rec.batch_name);
+    let card_title = format!(" {} Student Marksheet · {}{exam_tag}{pos_label}", icon("🎓", "@"), rec.batch_name);
     let card_block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(pal().accent))
@@ -83,15 +83,15 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
     .areas(inner);
 
     let (status_txt, status_style) = if rec.absent {
-        (" 🚫 ABSENT ", Style::new().fg(on(pal().absent_fg)).bg(pal().absent_fg).bold())
+        (format!(" {} ABSENT ", icon("🚫", "x")), Style::new().fg(on(pal().absent_fg)).bg(pal().absent_fg).bold())
     } else if rec.is_below_pass() {
-        (" ❌ BELOW PASS ", Style::new().fg(on(pal().fail_fg)).bg(pal().fail_fg).bold())
+        (format!(" {} BELOW PASS ", icon("❌", "x")), Style::new().fg(on(pal().fail_fg)).bg(pal().fail_fg).bold())
     } else if rec.is_passed() {
-        (" ✅ PASS ", Style::new().fg(on(pal().pass_fg)).bg(pal().pass_fg).bold())
+        (format!(" {} PASS ", icon("✅", "+")), Style::new().fg(on(pal().pass_fg)).bg(pal().pass_fg).bold())
     } else if rec.has_marks {
-        (" 📝 MARKED ", Style::new().fg(on(pal().accent)).bg(pal().accent).bold())
+        (format!(" {} MARKED ", icon("📝", "*")), Style::new().fg(on(pal().accent)).bg(pal().accent).bold())
     } else {
-        (" ⏳ PENDING ", Style::new().fg(on(pal().muted)).bg(pal().muted).bold())
+        (format!(" {} PENDING ", icon("⏳", ".")), Style::new().fg(on(pal().muted)).bg(pal().muted).bold())
     };
 
     let mut info_lines = Vec::new();
@@ -245,7 +245,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
-        .title(Span::styled(" 🔍 Query Filters ", Style::new().fg(pal().accent).bold()));
+        .title(Span::styled(format!(" {} Query Filters ", icon("🔍", "?")), Style::new().fg(pal().accent).bold()));
     let filter_inner = filter_block.inner(filter_area);
     f.render_widget(filter_block, filter_area);
 
@@ -376,7 +376,8 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
     };
     let abs_part = if abs_n > 0 { format!(" · Absent: {abs_n}") } else { String::new() };
     let res_title = format!(
-        " 📋 Results · {}/{} matches{avg_part}{pf_part}{abs_part} ",
+        " {} Results · {}/{} matches{avg_part}{pf_part}{abs_part} ",
+        icon("📋", "="),
         q.filtered.len(),
         q.records.len()
     );
@@ -505,7 +506,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
 
             let row = Row::new(cells);
             if selected {
-                row.style(Style::new().bg(pal().sel_row_bg))
+                row.style(sel_row())
             } else {
                 row
             }

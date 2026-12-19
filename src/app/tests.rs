@@ -17,6 +17,39 @@
     }
 
     #[test]
+    fn view_g_and_shift_g_jump_to_first_and_last_row() {
+        let conn = Connection::open_in_memory().unwrap();
+        let mut app = App::new(conn);
+        app.grid = Some(sample_grid());
+        app.screen = Screen::View;
+
+        app.on_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().row, 4);
+        app.on_key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().row, 0);
+
+        // PageDown moves by the visible page and clamps to the last row.
+        app.grid.as_mut().unwrap().page = 2;
+        app.on_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().row, 2);
+        app.on_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().row, 0);
+    }
+
+    #[test]
+    fn menu_t_toggles_theme_and_persists_the_choice() {
+        let conn = db::open_in_memory().unwrap();
+        let mut app = App::new(conn);
+        let start = crate::ui::is_light();
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        assert_eq!(crate::ui::is_light(), !start);
+        let saved = db::get_setting(&app.conn, "theme").unwrap();
+        assert_eq!(saved, if start { "dark" } else { "light" });
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        assert_eq!(crate::ui::is_light(), start);
+    }
+
+    #[test]
     fn sort_by_roll_asc_and_desc_keeps_blanks_last() {
         let mut g = sample_grid();
         g.apply_sort(Some(SortOrder { field: SortField::Roll, dir: SortDir::Asc }));

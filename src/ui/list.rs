@@ -7,9 +7,9 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
         .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
         .title(if count == 0 {
-            " 📚 Saved Batches ".to_string()
+            format!(" {} Saved Batches ", icon("📚", "#"))
         } else {
-            format!(" 📚 Saved Batches · {count} ")
+            format!(" {} Saved Batches · {count} ", icon("📚", "#"))
         });
     if app.batches.is_empty() {
         f.render_widget(
@@ -80,7 +80,7 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
     let table = Table::new(rows, widths)
         .column_spacing(0)
         .header(header)
-        .row_highlight_style(Style::new().fg(on(pal().accent)).bg(pal().accent).bold())
+        .row_highlight_style(hl())
         .highlight_symbol("▶ ")
         .block(block);
     f.render_stateful_widget(table, area, &mut app.list_state);

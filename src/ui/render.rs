@@ -18,6 +18,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("↑↓", "select"),
             ("Enter", "open"),
             ("n/v/m/s", "jump"),
+            ("t", "theme"),
             ("q", "quit"),
         ],
         Screen::Setup => &[("Tab/↑↓", "field"), ("Enter", "next/start"), ("Esc", "back")],
@@ -122,7 +123,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     let top_bar = Paragraph::new(vec![
         Line::from(vec![
-            Span::styled(" 📝 Marks Entry ", Style::new().fg(on(pal().accent)).bg(pal().accent).bold()),
+            Span::styled(format!(" {} Marks Entry ", icon("📝", "*")), Style::new().fg(on(pal().accent)).bg(pal().accent).bold()),
             Span::styled(" › ", Style::new().fg(pal().muted)),
             Span::styled(subtitle, Style::new().fg(pal().fg).bold()),
         ])
@@ -172,7 +173,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     .wrap(Wrap { trim: true })
                     .block(
                         Block::bordered()
-                            .title(" ❗ Problem ")
+                            .title(format!(" {} Problem ", icon("❗", "!")))
                             .border_type(BorderType::Rounded)
                             .border_style(Style::new().fg(pal().fail_fg)),
                     ),
@@ -191,7 +192,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     .wrap(Wrap { trim: true })
                     .block(
                         Block::bordered()
-                            .title(" ❓ Confirm ")
+                            .title(format!(" {} Confirm ", icon("❓", "?")))
                             .border_type(BorderType::Rounded)
                             .border_style(Style::new().fg(pal().accent_alt)),
                     ),
@@ -222,7 +223,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     ]))
                 });
                 let outer = Block::bordered()
-                    .title(format!(" 📤 {} ", title.trim()))
+                    .title(format!(" {} {} ", icon("📤", "^"), title.trim()))
                     .border_type(BorderType::Rounded)
                     .border_style(Style::new().fg(pal().accent))
                     .padding(Padding::horizontal(1));
@@ -231,7 +232,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 let [list_rect, hint_rect] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
                 let list = List::new(list_items)
                     .highlight_symbol("▶ ")
-                    .highlight_style(Style::new().fg(on(pal().accent)).bg(pal().accent));
+                    .highlight_style(hl());
                 let mut st = ListState::default().with_selected(Some(*sel));
                 f.render_stateful_widget(list, list_rect, &mut st);
                 f.render_widget(
@@ -244,7 +245,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             }
             Modal::PassInput(buf, err) => draw_input_modal(
                 f,
-                " 🎯 Passing Threshold ",
+                &format!(" {} Passing Threshold ", icon("🎯", "!")),
                 "Highlight rows with total marks less than:",
                 buf,
                 err.as_deref(),
@@ -257,7 +258,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     fields,
                     *focus,
                     error.as_deref(),
-                    " 📏 Max Marks Per Question ",
+                    &format!(" {} Max Marks Per Question ", icon("📏", "-")),
                     "Leave blank for no limit on a question.",
                 );
             }
@@ -267,13 +268,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     fields,
                     *focus,
                     error.as_deref(),
-                    " 🎯 CO Mapping Per Question ",
+                    &format!(" {} CO Mapping Per Question ", icon("🎯", "!")),
                     "Leave blank to unmap. Tip: type 1 for CO1, Ctrl+A copies to all.",
                 );
             }
             Modal::CoTargetInput(buf, err) => draw_input_modal(
                 f,
-                " 🎯 CO Attainment Target % ",
+                &format!(" {} CO Attainment Target % ", icon("🎯", "!")),
                 "Target percentage for CO attainment (1–100%):",
                 buf,
                 err.as_deref(),
@@ -282,7 +283,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ),
             Modal::ImportInput(id, buf, err) => draw_input_modal(
                 f,
-                " 📥 Import Roster CSV/TXT ",
+                &format!(" {} Import Roster CSV/TXT ", icon("📥", "v")),
                 &format!("Roster file path for assessment #{id}:"),
                 buf,
                 err.as_deref(),
@@ -291,7 +292,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ),
             Modal::ImportGroupInput(gid, buf, err) => draw_input_modal(
                 f,
-                " 📥 Import Shared Batch Roster ",
+                &format!(" {} Import Shared Batch Roster ", icon("📥", "v")),
                 &format!("Shared roster CSV/TXT path for batch #{gid}:"),
                 buf,
                 err.as_deref(),
@@ -309,7 +310,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ),
             Modal::RenameAssessment(_, buf, err) => draw_input_modal(
                 f,
-                " ✏ Rename Assessment ",
+                &format!(" {} Rename Assessment ", icon("✏", "*")),
                 "Assessment name (e.g. Mid Sem, Practicals, End Sem):",
                 buf,
                 err.as_deref(),
@@ -320,7 +321,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 let area = centered(f.area(), 64, 19);
                 f.render_widget(Clear, area);
                 let outer = Block::bordered()
-                    .title(" ➕ Add Assessment to Batch ")
+                    .title(format!(" {} Add Assessment to Batch ", icon("➕", "+")))
                     .border_type(BorderType::Rounded)
                     .border_style(Style::new().fg(pal().accent));
                 let inner = outer.inner(area);
@@ -345,15 +346,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 for (i, (rect, label)) in slots.into_iter().enumerate() {
                     let focused = *focus == i;
                     let style = if focused { Style::new().fg(pal().accent_alt) } else { Style::new().fg(pal().muted) };
-                    let text = if i == 4 {
-                        if fields[4] == "y" {
-                            "✅ Yes (set Q1..Qn next)"
-                        } else {
-                            "⬜ No (press m / Ctrl+M later)"
-                        }
+                    let toggle = if fields[4] == "y" {
+                        format!("{} Yes (set Q1..Qn next)", icon("✅", "+"))
                     } else {
-                        fields[i].as_str()
+                        format!("{} No (press m / Ctrl+M later)", icon("⬜", "[ ]"))
                     };
+                    let text = if i == 4 { toggle.as_str() } else { fields[i].as_str() };
                     f.render_widget(
                         Paragraph::new(text).block(
                             Block::bordered().border_style(style).title(format!(" {label} ")),
@@ -378,7 +376,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 let area = centered(f.area(), 68, 22);
                 f.render_widget(Clear, area);
                 let outer = Block::bordered()
-                    .title(format!(" 📄 Export FF: 876 Form · {batch_name} "))
+                    .title(format!(" {} Export FF: 876 Form · {batch_name} ", icon("📄", "#")))
                     .border_type(BorderType::Rounded)
                     .border_style(Style::new().fg(pal().accent));
                 let inner = outer.inner(area);
@@ -434,7 +432,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 let area = centered(f.area(), 64, 11);
                 f.render_widget(Clear, area);
                 let outer = Block::bordered()
-                    .title(format!(" 🪪 FF: 876 Student Identifiers · {batch_name} "))
+                    .title(format!(" {} FF: 876 Student Identifiers · {batch_name} ", icon("🪪", "i")))
                     .border_type(BorderType::Rounded)
                     .border_style(Style::new().fg(pal().accent))
                     .padding(Padding::horizontal(1));
@@ -484,7 +482,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 });
                 let list = List::new(items)
                     .highlight_symbol("▶ ")
-                    .highlight_style(Style::new().fg(on(pal().accent)).bg(pal().accent));
+                    .highlight_style(hl());
                 let mut st = ListState::default().with_selected(Some(*sel));
                 f.render_stateful_widget(list, list_rect, &mut st);
                 f.render_widget(

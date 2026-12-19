@@ -10,14 +10,14 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
         .border_style(Style::new().fg(pal().grid_line))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            format!(" 📚 Batch · {} ", hub.group.name),
+            format!(" {} Batch · {} ", icon("📚", "#"), hub.group.name),
             Style::new().fg(pal().accent).bold(),
         ));
     let sum_inner = sum_block.inner(sum_area);
     f.render_widget(sum_block, sum_area);
 
     let roster_txt = if hub.roster_count > 0 {
-        format!("✅ {} imported", hub.roster_count)
+        format!("{} {} imported", icon("✅", "+"), hub.roster_count)
     } else {
         "— (press i to import)".into()
     };
@@ -84,9 +84,9 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
     f.render_widget(Paragraph::new(summary_lines), sum_inner);
 
     let table_title = if hub.assessments.is_empty() {
-        " 📝 Assessments ".to_string()
+        format!(" {} Assessments ", icon("📝", "*"))
     } else {
-        format!(" 📝 Assessments · {} ", hub.assessments.len())
+        format!(" {} Assessments · {} ", icon("📝", "*"), hub.assessments.len())
     };
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -201,7 +201,7 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
     let table = Table::new(rows, widths)
         .column_spacing(0)
         .header(header)
-        .row_highlight_style(Style::new().fg(on(pal().accent)).bg(pal().accent).bold())
+        .row_highlight_style(hl())
         .highlight_symbol("▶ ")
         .block(block);
     f.render_stateful_widget(table, list_area, &mut hub.table_state);
@@ -244,7 +244,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         .border_style(Style::new().fg(pal().grid_line))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            format!(" 📊 Consolidated · {} ", cs.group.name),
+            format!(" {} Consolidated · {} ", icon("📊", "%"), cs.group.name),
             Style::new().fg(pal().accent).bold(),
         ));
     let sum_inner = sum_block.inner(sum_area);
@@ -359,7 +359,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(pal().accent))
             .padding(Padding::horizontal(1))
-            .title(Span::styled(" 📋 Combined Assessment Totals ", Style::new().fg(pal().accent).bold()));
+            .title(Span::styled(format!(" {} Combined Assessment Totals ", icon("📋", "=")), Style::new().fg(pal().accent).bold()));
         f.render_widget(
             Paragraph::new("No student marks to consolidate yet.")
                 .style(Style::new().fg(pal().muted))
@@ -411,7 +411,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            format!(" 📋 Combined Assessment Totals{exam_span} "),
+            format!(" {} Combined Assessment Totals{exam_span} ", icon("📋", "=")),
             Style::new().fg(pal().accent).bold(),
         ));
 
@@ -520,7 +520,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
             ]);
             let row = Row::new(cells);
             if selected {
-                row.style(Style::new().bg(pal().sel_row_bg))
+                row.style(sel_row())
             } else {
                 row
             }

@@ -11,6 +11,12 @@ impl App {
             KeyCode::Char('v') => self.menu_sel = 1,
             KeyCode::Char('m' | '/') => self.menu_sel = 2,
             KeyCode::Char('s') => self.menu_sel = 3,
+            KeyCode::Char('t') => {
+                let light = !crate::ui::is_light();
+                crate::ui::set_light(light);
+                let _ = db::set_setting(&self.conn, "theme", if light { "light" } else { "dark" });
+                self.status = Some((format!("Theme: {}.", if light { "light" } else { "dark" }), true));
+            }
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Enter => match self.menu_sel {
                 0 => self.start_setup(),
@@ -281,8 +287,8 @@ impl App {
             KeyCode::Down => g.row = (g.row + 1).min(g.cells.len() - 1),
             KeyCode::Left => g.col = g.col.saturating_sub(1),
             KeyCode::Right => g.col = (g.col + 1).min(g.ncols() - 1),
-            KeyCode::PageUp => g.row = g.row.saturating_sub(10),
-            KeyCode::PageDown => g.row = (g.row + 10).min(g.cells.len() - 1),
+            KeyCode::PageUp => g.row = g.row.saturating_sub(g.page),
+            KeyCode::PageDown => g.row = (g.row + g.page).min(g.cells.len() - 1),
             KeyCode::Home => g.col = 0,
             KeyCode::End => g.col = g.ncols() - 1,
             KeyCode::Tab | KeyCode::Enter => g.advance(),

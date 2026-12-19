@@ -41,6 +41,24 @@ impl ViewStats {
     }
 }
 
+/// A compact completion bar, e.g. `Done ▓▓▓▓░░░░ 50% · 2/4`.
+fn progress_line(done: usize, total: usize, width: u16) -> Line<'static> {
+    let pct = (done * 100).checked_div(total).unwrap_or(0);
+    let label = "Done ";
+    let suffix = format!(" {pct}% · {done}/{total}");
+    let bar_w = (width as usize)
+        .saturating_sub(label.chars().count() + suffix.chars().count() + 2)
+        .clamp(4, 40);
+    let filled = (bar_w * done + total / 2).checked_div(total).unwrap_or(0);
+    let color = if total > 0 && done >= total { pal().pass_fg } else { pal().accent };
+    Line::from(vec![
+        Span::styled(label, Style::new().fg(pal().muted)),
+        Span::styled(bar_filled().repeat(filled), Style::new().fg(color).bold()),
+        Span::styled(bar_empty().repeat(bar_w - filled), Style::new().fg(pal().muted)),
+        Span::styled(suffix, Style::new().fg(pal().muted)),
+    ])
+}
+
 pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: bool) {
     let st = ViewStats::from_grid(g);
     let col_label = if g.col == 0 {
@@ -55,13 +73,14 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: b
 
     let fmt_opt = |v: Option<f64>| v.map(db::fmt).unwrap_or_else(|| "—".into());
     let avg_str = st.avg.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into());
+    let done = st.marked + st.absent;
 
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(pal().grid_line))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            if editing { " 📝 Entry Progress " } else { " 📊 Overview " },
+            if editing { format!(" {} Entry Progress ", icon("📝", "*")) } else { format!(" {} Overview ", icon("📊", "%")) },
             Style::new().fg(pal().accent).bold(),
         ));
     let inner = block.inner(area);
@@ -87,7 +106,7 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: b
                 Style::new().fg(if st.fail_count > 0 { pal().fail_fg } else { pal().muted }).bold(),
             ));
         }
-        let lines = vec![
+        let mut lines = vec![
             Line::from(vec![
                 Span::styled("Students ", Style::new().fg(pal().muted)),
                 Span::styled(st.total.to_string(), Style::new().fg(pal().fg).bold()),
@@ -116,6 +135,7 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: b
             ]),
             Line::from(ctx),
         ];
+        lines.push(progress_line(done, st.total, inner.width));
         f.render_widget(Paragraph::new(lines), inner);
         return;
     }
@@ -174,7 +194,12 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: b
             ));
         }
         f.render_widget(
-            Paragraph::new(vec![Line::from(top), Line::from(bottom)]).wrap(Wrap { trim: true }),
+            Paragraph::new(vec![
+                Line::from(top),
+                Line::from(bottom),
+                progress_line(done, st.total, inner.width),
+            ])
+            .wrap(Wrap { trim: true }),
             inner,
         );
         return;
@@ -248,23 +273,26 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: b
         Line::styled("Pass   : off (press p)", Style::new().fg(pal().muted)).alignment(Alignment::Right)
     };
 
+    let [stats_area, bar_area] = Layout::vertical([Constraint::Length(2), Constraint::Length(1)])
+        .areas(inner);
     let [col1, col2, col3, col4] = Layout::horizontal([
         Constraint::Length(17),
         Constraint::Length(16),
         Constraint::Length(23),
         Constraint::Fill(1),
     ])
-    .areas(inner);
+    .areas(stats_area);
 
     f.render_widget(Paragraph::new(vec![c1_top, c1_bot]), col1);
     f.render_widget(Paragraph::new(vec![c2_top, c2_bot]), col2);
     f.render_widget(Paragraph::new(vec![c3_top, c3_bot]), col3);
     f.render_widget(Paragraph::new(vec![c4_top, c4_bot]), col4);
+    f.render_widget(Paragraph::new(progress_line(done, st.total, bar_area.width)), bar_area);
 }
 
 
 pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) {
-    let ov_h = if area.width < 64 { 6 } else { 4 };
+    let ov_h = if area.width < 64 { 7 } else { 5 };
     let overview_min_h = if editing { ov_h + 10 } else { ov_h + 8 };
     let (overview_area, table_area) = if area.width >= 44 && area.height >= overview_min_h {
         let [ov, tb] = Layout::vertical([Constraint::Length(ov_h), Constraint::Min(5)]).areas(area);
@@ -360,8 +388,7 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
     g.col_off = g.col_off.min(nq - n_vis);
     let off = g.col_off;
 
-    let hl_bg = if editing { pal().edit_accent } else { pal().accent };
-    let hl = Style::new().fg(on(hl_bg)).bg(hl_bg).bold();
+    let hl = hl_on(if editing { pal().edit_accent } else { pal().accent });
     let right = |s: String, style: Style| Cell::new(Line::from(s).right_aligned()).style(style);
     let vsep = || Cell::from(" │ ").style(Style::new().fg(pal().grid_line));
     let lborder = || Cell::from("│").style(Style::new().fg(pal().grid_line).bg(Color::Reset));
@@ -477,7 +504,11 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
             Style::new().fg(pal().muted)
         };
         let mut cells = vec![
-            lborder(),
+            if di == g.row {
+                Cell::from("▌").style(Style::new().fg(pal().accent).bold())
+            } else {
+                lborder()
+            },
             lpad(),
             right((di + 1).to_string(), idx_style),
         ];
@@ -519,17 +550,12 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         cells.push(rpad());
         cells.push(rborder());
         let row = Row::new(cells);
-        let row = if di == g.row {
-            row.style(Style::new().bg(pal().sel_row_bg))
-        } else {
-            row
-        };
+        let row = if di == g.row { row.style(sel_row()) } else { row };
         rows.push(row);
-        if di + 1 < g.order.len() {
-            rows.push(Row::new(hline_cells("├", "─┼─", "┤")));
-        } else if !show_avg {
-            rows.push(Row::new(hline_cells("└", "─┴─", "┘")));
-        }
+    }
+
+    if !show_avg {
+        rows.push(Row::new(hline_cells("└", "─┴─", "┘")));
     }
 
     let mut widths = vec![
@@ -569,7 +595,7 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         .areas(grid_outer);
     let aligned_title_rect = Rect::new(grid_rect.x, title_rect.y, grid_rect.width, 1);
 
-    let mode = if editing { "📝 EDIT" } else { "👀 VIEW" };
+    let mode = if editing { format!("{} EDIT", icon("📝", "*")) } else { format!("{} VIEW", icon("👀", "o")) };
     let mode_style = hl;
     let title_batch = if g.exam_name.is_empty() {
         g.name.clone()
@@ -639,7 +665,7 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
 
     let (top_border_rect, body_grid_rect, avg_rect) = if show_avg {
         let max_body_h = grid_rect.height.saturating_sub(4);
-        let natural_body_h = (1 + g.order.len() * 2).min(u16::MAX as usize) as u16;
+        let natural_body_h = (2 + g.order.len()).min(u16::MAX as usize) as u16;
         let body_h = natural_body_h.min(max_body_h).max(2);
         let [tb_top, tb_body, tb_avg] = Layout::vertical([
             Constraint::Length(1),
@@ -656,9 +682,34 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
     f.render_widget(Paragraph::new(Line::styled(top_line, Style::new().fg(pal().grid_line))), top_border_rect);
 
     let table = Table::new(rows, widths.clone()).column_spacing(0).header(header);
-    // Row 0 is the header separator line, so student `di` sits at row `1 + di * 2`.
-    g.state.select(if g.order.is_empty() { None } else { Some(1 + g.row * 2) });
+    // Row 0 is the header separator line, so student `di` sits at row `1 + di`.
+    g.state.select(if g.order.is_empty() { None } else { Some(1 + g.row) });
     f.render_stateful_widget(table, body_grid_rect, &mut g.state);
+
+    // Remember where the rows/columns landed so mouse clicks can be mapped back.
+    let mut col_spans = Vec::new();
+    let mut x = grid_rect.x + 1 + 1 + idx_w;
+    if show_roster {
+        x += 3 + prn_w + 3 + name_w;
+    }
+    x += 3;
+    col_spans.push((x, x + roll_w, 0));
+    x += roll_w;
+    for i in 0..n_vis {
+        x += 3;
+        col_spans.push((x, x + mark_w, 1 + off + i));
+        x += mark_w;
+    }
+    g.hit = super::GridHit {
+        rows: Rect::new(
+            body_grid_rect.x,
+            body_grid_rect.y + 1,
+            body_grid_rect.width,
+            body_grid_rect.height.saturating_sub(1),
+        ),
+        offset: g.state.offset(),
+        cols: col_spans,
+    };
 
     if let Some(avg_area) = avg_rect {
         let fmt_avg = |v: Option<f64>| v.map(|x| format!("{x:.1}")).unwrap_or_else(|| "—".into());
@@ -696,11 +747,8 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         f.render_widget(Table::new(avg_rows, widths).column_spacing(0), avg_area);
     }
 
-    let visible_rows = if show_avg {
-        (body_grid_rect.height.saturating_sub(1) / 2) as usize
-    } else {
-        (body_grid_rect.height.saturating_sub(2) / 2) as usize
-    };
+    let visible_rows = body_grid_rect.height.saturating_sub(2) as usize;
+    g.page = visible_rows.max(1);
     if g.order.len() > visible_rows && visible_rows > 0 && body_grid_rect.height > 1 {
         let mut sb_state = ScrollbarState::new(g.order.len()).position(g.row);
         let sb_x = (grid_rect.right() + 1).min(grid_outer.right().saturating_sub(1));
