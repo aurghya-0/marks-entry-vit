@@ -55,6 +55,21 @@ pub struct AckFormMeta {
     pub viewing_slot: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ff876IdentifierOptions {
+    pub include_roll: bool,
+    pub include_prn: bool,
+}
+
+impl Default for Ff876IdentifierOptions {
+    fn default() -> Self {
+        Self {
+            include_roll: true,
+            include_prn: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct BatchGroupInfo {
     pub id: i64,
@@ -1953,40 +1968,67 @@ pub fn save_ack_meta(conn: &Connection, group_id: i64, meta: &AckFormMeta) -> ru
 
 /// Generates VIT official form FF: 876 ("Acknowledgement from Students on viewing ESE answer books")
 /// as `<batch>_<group_id>_FF876_acknowledgement.typ` (and compiles `.pdf` if `typst` is on `PATH`).
+#[allow(dead_code)]
 pub fn export_ff876_typst(
     conn: &Connection,
     group_id: i64,
     batch_name: &str,
     meta: &AckFormMeta,
 ) -> Result<String, Box<dyn Error>> {
-    let path = format!("{}_{}_FF876_acknowledgement.typ", safe_filename(batch_name), group_id);
-    export_ff876_typst_to(conn, group_id, meta, &path)
+    export_ff876_typst_with_options(
+        conn,
+        group_id,
+        batch_name,
+        meta,
+        Ff876IdentifierOptions::default(),
+    )
 }
 
+pub fn export_ff876_typst_with_options(
+    conn: &Connection,
+    group_id: i64,
+    batch_name: &str,
+    meta: &AckFormMeta,
+    options: Ff876IdentifierOptions,
+) -> Result<String, Box<dyn Error>> {
+    let path = format!("{}_{}_FF876_acknowledgement.typ", safe_filename(batch_name), group_id);
+    export_ff876_typst_to_with_options(conn, group_id, meta, options, &path)
+}
+
+#[allow(dead_code)]
 pub fn export_ff876_typst_to(
     conn: &Connection,
     group_id: i64,
     meta: &AckFormMeta,
     path: &str,
 ) -> Result<String, Box<dyn Error>> {
+    export_ff876_typst_to_with_options(
+        conn,
+        group_id,
+        meta,
+        Ff876IdentifierOptions::default(),
+        path,
+    )
+}
+
+pub fn export_ff876_typst_to_with_options(
+    conn: &Connection,
+    group_id: i64,
+    meta: &AckFormMeta,
+    options: Ff876IdentifierOptions,
+    path: &str,
+) -> Result<String, Box<dyn Error>> {
     use std::fmt::Write as _;
     let roster = load_group_students(conn, group_id)?;
-    let students: Vec<(String, String)> = if !roster.is_empty() {
+    let students: Vec<(String, String, String)> = if !roster.is_empty() {
         roster
             .into_iter()
-            .map(|s| {
-                let id_cell = if s.prn.trim().is_empty() {
-                    s.roll_number
-                } else {
-                    format!("{}\n{}", s.roll_number, s.prn)
-                };
-                (id_cell, s.name)
-            })
+            .map(|s| (s.roll_number, s.prn, s.name))
             .collect()
     } else {
         load_group_rolls(conn, group_id)?
             .into_iter()
-            .map(|r| (r, String::new()))
+            .map(|roll| (roll, String::new(), String::new()))
             .collect()
     };
 
@@ -2059,32 +2101,64 @@ pub fn export_ff876_typst_to(
     );
     let _ = writeln!(doc, "#v(12pt)");
     let _ = writeln!(doc, "#table(");
-    let _ = writeln!(doc, "  columns: (2.3cm, 1fr, 3.6cm),");
+    let show_identifier = options.include_roll || options.include_prn;
+    if show_identifier {
+        let _ = writeln!(doc, "  columns: (2.3cm, 1fr, 3.6cm),");
+    } else {
+        let _ = writeln!(doc, "  columns: (1fr, 3.6cm),");
+    }
     let _ = writeln!(doc, "  rows: (auto, 0.85cm),");
-    let _ = writeln!(doc, "  align: (center + horizon, left + horizon, center + horizon),");
-    let _ = writeln!(doc, "  inset: (x: 5pt, y: 3pt),");
-    let _ = writeln!(doc, "  stroke: 0.6pt + black,");
-    let _ = writeln!(
-        doc,
-        "  text(weight: \"bold\", size: 9.5pt)[Roll no /\\ GR no], align(center, text(weight: \"bold\", size: 10pt)[Name of Student]), text(weight: \"bold\", size: 10pt)[Sign],"
-    );
-    for (id_cell, name) in &students {
-        let mut id_parts = id_cell.split('\n');
-        let roll = id_parts.next().unwrap_or("");
-        let prn = id_parts.next();
-        let id_expr = match prn {
-            Some(p) if !p.trim().is_empty() => format!(
-                "text(size: 8.5pt)[#({}) \\ #text(size: 7.5pt)[#({})]]",
-                typst_str(roll),
-                typst_str(p)
-            ),
-            _ => format!("text(size: 9pt, {})", typst_str(roll)),
-        };
+    if show_identifier {
         let _ = writeln!(
             doc,
-            "  {id_expr}, text(size: 9.5pt, {}), \"\",",
-            typst_str(name)
+            "  align: (center + horizon, left + horizon, center + horizon),"
         );
+    } else {
+        let _ = writeln!(doc, "  align: (left + horizon, center + horizon),");
+    }
+    let _ = writeln!(doc, "  inset: (x: 5pt, y: 3pt),");
+    let _ = writeln!(doc, "  stroke: 0.6pt + black,");
+    let identifier_heading = match (options.include_roll, options.include_prn) {
+        (true, true) => Some("Roll no /\\ PRN"),
+        (true, false) => Some("Roll no"),
+        (false, true) => Some("PRN"),
+        (false, false) => None,
+    };
+    if let Some(heading) = identifier_heading {
+        let _ = writeln!(
+            doc,
+            "  text(weight: \"bold\", size: 9.5pt)[{heading}], align(center, text(weight: \"bold\", size: 10pt)[Name of Student]), text(weight: \"bold\", size: 10pt)[Sign],"
+        );
+    } else {
+        let _ = writeln!(
+            doc,
+            "  align(center, text(weight: \"bold\", size: 10pt)[Name of Student]), text(weight: \"bold\", size: 10pt)[Sign],"
+        );
+    }
+    for (roll, prn, name) in &students {
+        let id_expr = match (options.include_roll, options.include_prn) {
+            (true, true) if !roll.trim().is_empty() && !prn.trim().is_empty() => format!(
+                "text(size: 8.5pt)[#({}) \\ #text(size: 7.5pt)[#({})]]",
+                typst_str(roll),
+                typst_str(prn)
+            ),
+            (true, true) => format!(
+                "text(size: 9pt, {})",
+                typst_str(if !roll.trim().is_empty() { roll } else { prn })
+            ),
+            (true, false) => format!("text(size: 9pt, {})", typst_str(roll)),
+            (false, true) => format!("text(size: 9pt, {})", typst_str(prn)),
+            (false, false) => String::new(),
+        };
+        if id_expr.is_empty() {
+            let _ = writeln!(doc, "  text(size: 9.5pt, {}), \"\",", typst_str(name));
+        } else {
+            let _ = writeln!(
+                doc,
+                "  {id_expr}, text(size: 9.5pt, {}), \"\",",
+                typst_str(name)
+            );
+        }
     }
     let _ = writeln!(doc, ")");
     let _ = writeln!(doc, "#v(18pt)");
@@ -2452,5 +2526,65 @@ mod tests {
         assert!(txt.contains("Aarav Sharma"));
         assert!(txt.contains("12611172"));
         assert!(txt.contains("Signature of faculty:"));
+
+        let roll_only = std::env::temp_dir().join(format!("ff876_roll_{}.typ", std::process::id()));
+        let roll_only_out = export_ff876_typst_to_with_options(
+            &conn,
+            gid,
+            &meta,
+            Ff876IdentifierOptions {
+                include_roll: true,
+                include_prn: false,
+            },
+            roll_only.to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(!roll_only_out.contains("PDF compile failed"), "{roll_only_out}");
+        let roll_only_txt = std::fs::read_to_string(&roll_only).unwrap();
+        let _ = std::fs::remove_file(&roll_only);
+        let _ = std::fs::remove_file(roll_only.with_extension("pdf"));
+        assert!(roll_only_txt.contains("101"));
+        assert!(!roll_only_txt.contains("12611172"));
+
+        let prn_only = std::env::temp_dir().join(format!("ff876_prn_{}.typ", std::process::id()));
+        let prn_only_out = export_ff876_typst_to_with_options(
+            &conn,
+            gid,
+            &meta,
+            Ff876IdentifierOptions {
+                include_roll: false,
+                include_prn: true,
+            },
+            prn_only.to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(!prn_only_out.contains("PDF compile failed"), "{prn_only_out}");
+        let prn_only_txt = std::fs::read_to_string(&prn_only).unwrap();
+        let _ = std::fs::remove_file(&prn_only);
+        let _ = std::fs::remove_file(prn_only.with_extension("pdf"));
+        assert!(prn_only_txt.contains("12611172"));
+        assert!(!prn_only_txt.contains("\"101\""));
+
+        let name_only = std::env::temp_dir().join(format!("ff876_name_{}.typ", std::process::id()));
+        let name_only_out = export_ff876_typst_to_with_options(
+            &conn,
+            gid,
+            &meta,
+            Ff876IdentifierOptions {
+                include_roll: false,
+                include_prn: false,
+            },
+            name_only.to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(!name_only_out.contains("PDF compile failed"), "{name_only_out}");
+        let name_only_txt = std::fs::read_to_string(&name_only).unwrap();
+        let _ = std::fs::remove_file(&name_only);
+        let _ = std::fs::remove_file(name_only.with_extension("pdf"));
+        assert!(name_only_txt.contains("Aarav Sharma"));
+        assert!(!name_only_txt.contains("101"));
+        assert!(!name_only_txt.contains("12611172"));
+        assert!(!name_only_txt.contains("Roll no"));
+        assert!(!name_only_txt.contains("PRN]"));
     }
 }

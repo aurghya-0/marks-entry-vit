@@ -356,6 +356,13 @@ pub enum Modal {
         focus: usize,
         error: Option<String>,
     },
+    Ff876Identifiers {
+        group_id: i64,
+        batch_name: String,
+        meta: db::AckFormMeta,
+        options: db::Ff876IdentifierOptions,
+        focus: usize,
+    },
 }
 
 pub struct Setup {
@@ -1443,6 +1450,11 @@ impl App {
                 Modal::RenameAssessment(id, buf, err) => self.key_rename_modal(key, id, buf, err),
                 Modal::AckForm { group_id, batch_name, fields, focus, error } => {
                     self.key_ack_form_modal(key, group_id, batch_name, fields, focus, error)
+                }
+                Modal::Ff876Identifiers { group_id, batch_name, meta, options, focus } => {
+                    self.key_ff876_identifiers_modal(
+                        key, group_id, batch_name, meta, options, focus,
+                    )
                 }
             }
             return;
@@ -2904,12 +2916,75 @@ impl App {
                 if let Err(e) = db::save_ack_meta(&self.conn, group_id, &meta) {
                     return self.err(format!("Could not save FF:876 details: {e}"));
                 }
-                match db::export_ff876_typst(&self.conn, group_id, &batch_name, &meta) {
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id,
+                    batch_name,
+                    meta,
+                    options: db::Ff876IdentifierOptions::default(),
+                    focus: 0,
+                });
+            }
+            _ => self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None }),
+        }
+    }
+
+    fn key_ff876_identifiers_modal(
+        &mut self,
+        key: KeyEvent,
+        group_id: i64,
+        batch_name: String,
+        meta: db::AckFormMeta,
+        mut options: db::Ff876IdentifierOptions,
+        mut focus: usize,
+    ) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Tab | KeyCode::Down | KeyCode::Right
+            | KeyCode::BackTab | KeyCode::Up | KeyCode::Left => {
+                focus = (focus + 1) % 2;
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
+            KeyCode::Char(' ') => {
+                if focus == 0 {
+                    options.include_roll = !options.include_roll;
+                } else {
+                    options.include_prn = !options.include_prn;
+                }
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
+            KeyCode::Char('r') | KeyCode::Char('R') => {
+                options.include_roll = !options.include_roll;
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
+            KeyCode::Char('p') | KeyCode::Char('P') => {
+                options.include_prn = !options.include_prn;
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
+            KeyCode::Enter => {
+                match db::export_ff876_typst_with_options(
+                    &self.conn,
+                    group_id,
+                    &batch_name,
+                    &meta,
+                    options,
+                ) {
                     Ok(out) => self.status = Some((format!("Exported FF:876 form to {out}"), true)),
                     Err(e) => self.err(format!("FF:876 export failed: {e}")),
                 }
             }
-            _ => self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None }),
+            _ => {
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
         }
     }
 
@@ -4577,15 +4652,35 @@ mod tests {
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> year/div/branch
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> faculty
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> viewing slot
-        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // submit (saves meta + exports)
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // save metadata, then choose identifiers
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Ff876Identifiers {
+                options: db::Ff876IdentifierOptions {
+                    include_roll: true,
+                    include_prn: true
+                },
+                ..
+            })
+        ));
+        app.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
         let saved = db::load_ack_meta(&app.conn, gid).unwrap();
         assert_eq!(saved.department, "CS");
         assert_eq!(saved.course_name, "DBMS");
         assert_eq!(saved.year_div_branch, "CSDS-A");
 
+        let typ_path = format!("CSDS-A_{gid}_FF876_acknowledgement.typ");
+        let typ = std::fs::read_to_string(&typ_path).unwrap();
+        assert!(typ.contains("Name of Student"));
+        assert!(!typ.contains("Roll no"));
+        assert!(!typ.contains("PRN]"));
+
         // Clean up generated test artifact files in cwd.
-        let _ = std::fs::remove_file(format!("CSDS-A_{gid}_FF876_acknowledgement.typ"));
+        let _ = std::fs::remove_file(typ_path);
         let _ = std::fs::remove_file(format!("CSDS-A_{gid}_FF876_acknowledgement.pdf"));
     }
 }
