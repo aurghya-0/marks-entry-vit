@@ -7,3 +7,6 @@ edition = "2021"
 rusqlite = { version = "0.32", features = ["bundled"] }
 csv = "1"
 ratatui = "0.29"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
