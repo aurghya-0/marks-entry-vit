@@ -41,13 +41,144 @@ impl ViewStats {
     }
 }
 
-pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid) {
+pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: bool) {
     let st = ViewStats::from_grid(g);
-    let col_label = if g.col == 0 { "Roll".to_string() } else { format!("Q{}", g.col) };
+    let col_label = if g.col == 0 {
+        "Roll".to_string()
+    } else {
+        match g.co_for(g.col - 1) {
+            Some(co) => format!("Q{} {co}", g.col),
+            None => format!("Q{}", g.col),
+        }
+    };
     let row_pos = if g.order.is_empty() { 0 } else { g.row + 1 };
 
     let fmt_opt = |v: Option<f64>| v.map(db::fmt).unwrap_or_else(|| "—".into());
     let avg_str = st.avg.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into());
+
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(GRID_LINE))
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(
+            if editing { " 📝 Entry Progress " } else { " 📊 Overview " },
+            Style::new().fg(ACCENT).bold(),
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    if area.width < 64 {
+        let tiny = area.width < 50;
+        let mut ctx = vec![
+            Span::styled(if tiny { "R " } else { "Row " }, Style::new().fg(MUTED)),
+            Span::styled(
+                format!("{row_pos}/{}", st.total),
+                Style::new().fg(ACCENT).bold(),
+            ),
+            Span::styled(" · ", Style::new().fg(MUTED)),
+            Span::styled(col_label, Style::new().fg(ACCENT).bold()),
+        ];
+        if g.pass_marks.is_some() {
+            ctx.push(Span::styled(if tiny { " · P " } else { " · Pass " }, Style::new().fg(MUTED)));
+            ctx.push(Span::styled(st.pass_count.to_string(), Style::new().fg(PASS_FG).bold()));
+            ctx.push(Span::styled("/", Style::new().fg(MUTED)));
+            ctx.push(Span::styled(
+                st.fail_count.to_string(),
+                Style::new().fg(if st.fail_count > 0 { FAIL_FG } else { MUTED }).bold(),
+            ));
+        }
+        let lines = vec![
+            Line::from(vec![
+                Span::styled("Students ", Style::new().fg(MUTED)),
+                Span::styled(st.total.to_string(), Style::new().fg(Color::White).bold()),
+                Span::styled(" · Marked ", Style::new().fg(MUTED)),
+                Span::styled(format!("{}/{}", st.marked, st.total), Style::new().fg(PASS_FG).bold()),
+            ]),
+            Line::from(vec![
+                Span::styled("Pending ", Style::new().fg(MUTED)),
+                Span::styled(
+                    st.pending.to_string(),
+                    Style::new().fg(if st.pending > 0 { ACCENT_ALT } else { MUTED }).bold(),
+                ),
+                Span::styled(" · Absent ", Style::new().fg(MUTED)),
+                Span::styled(
+                    st.absent.to_string(),
+                    Style::new().fg(if st.absent > 0 { ABSENT_FG } else { MUTED }).bold(),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("Avg ", Style::new().fg(MUTED)),
+                Span::styled(avg_str, Style::new().fg(Color::White).bold()),
+                Span::styled(" · High ", Style::new().fg(MUTED)),
+                Span::styled(fmt_opt(st.high), Style::new().fg(PASS_FG).bold()),
+                Span::styled(" · Low ", Style::new().fg(MUTED)),
+                Span::styled(fmt_opt(st.low), Style::new().fg(ACCENT).bold()),
+            ]),
+            Line::from(ctx),
+        ];
+        f.render_widget(Paragraph::new(lines), inner);
+        return;
+    }
+
+    if area.width < 84 {
+        let mut top = vec![
+            Span::styled("Students ", Style::new().fg(MUTED)),
+            Span::styled(st.total.to_string(), Style::new().fg(Color::White).bold()),
+            Span::styled(" · Marked ", Style::new().fg(MUTED)),
+            Span::styled(
+                format!("{}/{}", st.marked, st.total),
+                Style::new().fg(PASS_FG).bold(),
+            ),
+            Span::styled(" · Pending ", Style::new().fg(MUTED)),
+            Span::styled(
+                st.pending.to_string(),
+                Style::new().fg(if st.pending > 0 { ACCENT_ALT } else { MUTED }).bold(),
+            ),
+            Span::styled(" · Absent ", Style::new().fg(MUTED)),
+            Span::styled(
+                st.absent.to_string(),
+                Style::new().fg(if st.absent > 0 { ABSENT_FG } else { MUTED }).bold(),
+            ),
+        ];
+        if area.width < 68 {
+            top = vec![
+                Span::styled("Stu ", Style::new().fg(MUTED)),
+                Span::styled(st.total.to_string(), Style::new().fg(Color::White).bold()),
+                Span::styled(" · Done ", Style::new().fg(MUTED)),
+                Span::styled(format!("{}/{}", st.marked, st.total), Style::new().fg(PASS_FG).bold()),
+                Span::styled(" · Pend ", Style::new().fg(MUTED)),
+                Span::styled(st.pending.to_string(), Style::new().fg(ACCENT_ALT).bold()),
+                Span::styled(" · Abs ", Style::new().fg(MUTED)),
+                Span::styled(st.absent.to_string(), Style::new().fg(ABSENT_FG).bold()),
+            ];
+        }
+        let mut bottom = vec![
+            Span::styled("Avg ", Style::new().fg(MUTED)),
+            Span::styled(avg_str, Style::new().fg(Color::White).bold()),
+            Span::styled(" · High ", Style::new().fg(MUTED)),
+            Span::styled(fmt_opt(st.high), Style::new().fg(PASS_FG).bold()),
+            Span::styled(" · Low ", Style::new().fg(MUTED)),
+            Span::styled(fmt_opt(st.low), Style::new().fg(ACCENT).bold()),
+            Span::styled(
+                format!(" · Row {row_pos}/{} · {col_label}", st.total),
+                Style::new().fg(ACCENT).bold(),
+            ),
+        ];
+        if g.pass_marks.is_some() && area.width >= 74 {
+            bottom.push(Span::styled(" · Pass ", Style::new().fg(MUTED)));
+            bottom.push(Span::styled(st.pass_count.to_string(), Style::new().fg(PASS_FG).bold()));
+            bottom.push(Span::styled("/", Style::new().fg(MUTED)));
+            bottom.push(Span::styled(
+                st.fail_count.to_string(),
+                Style::new().fg(if st.fail_count > 0 { FAIL_FG } else { MUTED }).bold(),
+            ));
+        }
+        f.render_widget(
+            Paragraph::new(vec![Line::from(top), Line::from(bottom)]).wrap(Wrap { trim: true }),
+            inner,
+        );
+        return;
+    }
 
     let c1_top = Line::from(vec![
         Span::styled("Students : ", Style::new().fg(MUTED)),
@@ -60,7 +191,10 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid) {
 
     let c2_top = Line::from(vec![
         Span::styled("Marked : ", Style::new().fg(MUTED)),
-        Span::styled(st.marked.to_string(), Style::new().fg(PASS_FG).bold()),
+        Span::styled(
+            format!("{}/{}", st.marked, st.total),
+            Style::new().fg(PASS_FG).bold(),
+        ),
     ]);
     let c2_bot = Line::from(vec![
         Span::styled("High   : ", Style::new().fg(MUTED)),
@@ -69,12 +203,12 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid) {
 
     let c3_top = if st.pending > 0 {
         Line::from(vec![
-            Span::styled("Absent  : ", Style::new().fg(MUTED)),
+            Span::styled("Absent : ", Style::new().fg(MUTED)),
             Span::styled(
                 st.absent.to_string(),
                 Style::new().fg(if st.absent > 0 { ABSENT_FG } else { MUTED }).bold(),
             ),
-            Span::styled("  Pend: ", Style::new().fg(MUTED)),
+            Span::styled("  Pending: ", Style::new().fg(MUTED)),
             Span::styled(st.pending.to_string(), Style::new().fg(ACCENT_ALT).bold()),
         ])
     } else {
@@ -93,7 +227,10 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid) {
 
     let c4_top = Line::from(vec![
         Span::styled("Cursor : ", Style::new().fg(MUTED)),
-        Span::styled(format!("{row_pos}/{} · {col_label}", st.total), Style::new().fg(ACCENT).bold()),
+        Span::styled(
+            format!("{row_pos}/{} · {col_label}", st.total),
+            Style::new().fg(ACCENT).bold(),
+        ),
     ])
     .alignment(Alignment::Right);
     let c4_bot = if let Some(p) = g.pass_marks {
@@ -111,18 +248,10 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid) {
         Line::styled("Pass   : off (press p)", Style::new().fg(MUTED)).alignment(Alignment::Right)
     };
 
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(GRID_LINE))
-        .padding(Padding::horizontal(1))
-        .title(Span::styled(" 📊 Overview ", Style::new().fg(ACCENT).bold()));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-
     let [col1, col2, col3, col4] = Layout::horizontal([
-        Constraint::Length(18),
-        Constraint::Length(15),
-        Constraint::Length(20),
+        Constraint::Length(17),
+        Constraint::Length(16),
+        Constraint::Length(23),
         Constraint::Fill(1),
     ])
     .areas(inner);
@@ -135,14 +264,16 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid) {
 
 
 pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) {
-    let (overview_area, table_area) = if !editing && area.height >= 12 {
-        let [ov, tb] = Layout::vertical([Constraint::Length(4), Constraint::Min(5)]).areas(area);
+    let ov_h = if area.width < 64 { 6 } else { 4 };
+    let overview_min_h = if editing { ov_h + 10 } else { ov_h + 8 };
+    let (overview_area, table_area) = if area.width >= 44 && area.height >= overview_min_h {
+        let [ov, tb] = Layout::vertical([Constraint::Length(ov_h), Constraint::Min(5)]).areas(area);
         (Some(ov), tb)
     } else {
         (None, area)
     };
     if let Some(ov) = overview_area {
-        draw_view_overview(f, ov, g);
+        draw_view_overview(f, ov, g, editing);
     }
 
     let nq = g.nq;
@@ -241,6 +372,10 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         Some(SortOrder { field: SortField::Roll, dir }) if !editing => format!("Roll Number {}", arrow(dir)),
         _ => "Roll Number".into(),
     };
+    let selected_hdr_style = Style::new()
+        .fg(Color::Black)
+        .bg(if editing { EDIT_ACCENT } else { ACCENT })
+        .bold();
 
     let mut header_cells = vec![
         lborder(),
@@ -254,7 +389,11 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         header_cells.push(Cell::from("Name"));
     }
     header_cells.push(vsep());
-    header_cells.push(Cell::from(roll_hdr));
+    header_cells.push(Cell::from(roll_hdr).style(if g.col == 0 {
+        selected_hdr_style
+    } else {
+        Style::default()
+    }));
     for i in 0..n_vis {
         let q = off + i;
         let mut t = q_hdr_text(g, q);
@@ -264,8 +403,12 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         if i == n_vis - 1 && off + n_vis < nq {
             t = format!("{t} ▶");
         }
+        let q_selected = g.col >= 1 && g.col - 1 == q;
         header_cells.push(vsep());
-        header_cells.push(right(t, Style::default()));
+        header_cells.push(right(
+            t,
+            if q_selected { selected_hdr_style } else { Style::default() },
+        ));
     }
     header_cells.push(vsep());
     header_cells.push(right(total_hdr, Style::default()));
@@ -366,10 +509,12 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         if g.is_absent(ri) {
             cells.push(right("Absent".into(), Style::new().fg(ABSENT_FG).bold()));
         } else {
-            let total_style = if g.is_below_pass(ri) {
+            let total_style = if g.pass_marks.is_none() {
+                Style::new().fg(Color::White).bold()
+            } else if g.is_below_pass(ri) {
                 Style::new().fg(FAIL_FG).bold()
             } else {
-                Style::new().fg(PASS_FG)
+                Style::new().fg(PASS_FG).bold()
             };
             cells.push(right(db::fmt(g.row_total(ri)), total_style));
         }
@@ -459,6 +604,12 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
     let mapped_cos = (0..g.nq).filter(|&q| g.co_for(q).is_some()).count();
     if mapped_cos > 0 {
         title_spans.push(Span::styled(format!("  {mapped_cos}/{nq} COs"), Style::new().fg(PASS_FG)));
+    }
+    if n_vis < nq {
+        title_spans.push(Span::styled(
+            format!("  Q{}–{} of {nq}", off + 1, off + n_vis),
+            Style::new().fg(ACCENT_ALT),
+        ));
     }
     let sort_label = match g.sort {
         Some(SortOrder { field: SortField::Roll, dir: SortDir::Asc }) if !editing => Some("Roll ↑"),

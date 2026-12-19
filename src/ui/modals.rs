@@ -9,11 +9,17 @@ pub(super) fn draw_input_modal(
     hint: &str,
     keys_hint: &str,
 ) {
-    let area = centered(f.area(), 62, 10);
+    let area = centered(f.area(), 64, 11);
     f.render_widget(Clear, area);
     let second = match err {
-        Some(msg) => Line::styled(msg, Style::new().fg(FAIL_FG)),
-        None => Line::styled(hint, Style::new().fg(MUTED)),
+        Some(msg) => Line::from(vec![
+            Span::styled(" ⚠ ", Style::new().fg(FAIL_FG).bold()),
+            Span::styled(msg, Style::new().fg(FAIL_FG)),
+        ]),
+        None => Line::from(vec![
+            Span::styled(" ℹ ", Style::new().fg(ACCENT).bold()),
+            Span::styled(hint, Style::new().fg(MUTED)),
+        ]),
     };
     f.render_widget(
         Paragraph::new(vec![
@@ -31,7 +37,8 @@ pub(super) fn draw_input_modal(
             Block::bordered()
                 .title(title)
                 .border_type(BorderType::Rounded)
-                .border_style(Style::new().fg(ACCENT)),
+                .border_style(Style::new().fg(ACCENT))
+                .padding(Padding::horizontal(1)),
         ),
         area,
     );
@@ -47,7 +54,7 @@ pub(super) fn draw_per_q_modal(
 ) {
     let vis = (f.area().height.saturating_sub(11) as usize).clamp(3, 10).min(fields.len().max(1));
     let box_h = (vis as u16) + 7;
-    let area = centered(f.area(), 62, box_h);
+    let area = centered(f.area(), 68, box_h);
     f.render_widget(Clear, area);
 
     let start = if focus >= vis { focus + 1 - vis } else { 0 };
@@ -76,8 +83,14 @@ pub(super) fn draw_per_q_modal(
     }
     lines.push(Line::raw(""));
     lines.push(match error {
-        Some(msg) => Line::styled(msg, Style::new().fg(FAIL_FG)),
-        None => Line::styled(hint, Style::new().fg(MUTED)),
+        Some(msg) => Line::from(vec![
+            Span::styled(" ⚠ ", Style::new().fg(FAIL_FG).bold()),
+            Span::styled(msg, Style::new().fg(FAIL_FG)),
+        ]),
+        None => Line::from(vec![
+            Span::styled(" ℹ ", Style::new().fg(ACCENT).bold()),
+            Span::styled(hint, Style::new().fg(MUTED)),
+        ]),
     });
     lines.push(Line::styled(
         "↑↓/Tab next Q   Ctrl+A copy to all   Enter save   Esc cancel",
@@ -86,7 +99,7 @@ pub(super) fn draw_per_q_modal(
     f.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
-                .title(title)
+                .title(Span::styled(title.to_string(), Style::new().fg(ACCENT).bold()))
                 .border_type(BorderType::Rounded)
                 .border_style(Style::new().fg(ACCENT))
                 .padding(Padding::horizontal(1)),

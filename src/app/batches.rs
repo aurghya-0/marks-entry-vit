@@ -52,15 +52,15 @@ impl App {
                         .map(|b| b.name.clone())
                         .unwrap_or_else(|| format!("Batch #{gid}"));
                     self.modal = Some(Modal::ExportMenu {
-                        title: format!(" Export Â· {bname} "),
+                        title: format!(" Export · {bname} "),
                         items: vec![
                             ExportItem {
-                                label: "Marks â€” CSV",
+                                label: "Marks — CSV",
                                 desc: ".csv",
                                 action: ExportAction::GroupMarks { group_id: gid, typst: false },
                             },
                             ExportItem {
-                                label: "Marks â€” Typst",
+                                label: "Marks — Typst",
                                 desc: ".typ (+ .pdf)",
                                 action: ExportAction::GroupMarks { group_id: gid, typst: true },
                             },
@@ -169,34 +169,34 @@ impl App {
                 let mut items = Vec::new();
                 if let Some(a) = selected_exam {
                     items.push(ExportItem {
-                        label: "Selected Assessment â€” CSV",
+                        label: "Selected Assessment — CSV",
                         desc: ".csv",
                         action: ExportAction::Assessment { id: a.id, order: None, typst: false },
                     });
                     items.push(ExportItem {
-                        label: "Selected Assessment â€” Typst",
+                        label: "Selected Assessment — Typst",
                         desc: ".typ (+ .pdf)",
                         action: ExportAction::Assessment { id: a.id, order: None, typst: true },
                     });
                 }
                 items.extend([
                     ExportItem {
-                        label: "Consolidated Marks â€” CSV",
+                        label: "Consolidated Marks — CSV",
                         desc: ".csv",
                         action: ExportAction::Consolidated { group_id, typst: false },
                     },
                     ExportItem {
-                        label: "Consolidated Marks â€” Typst",
+                        label: "Consolidated Marks — Typst",
                         desc: ".typ (+ .pdf)",
                         action: ExportAction::Consolidated { group_id, typst: true },
                     },
                     ExportItem {
-                        label: "Combined CO Attainment â€” CSV",
+                        label: "Combined CO Attainment — CSV",
                         desc: ".csv",
                         action: ExportAction::CombinedCo { group_id, typst: false },
                     },
                     ExportItem {
-                        label: "Combined CO Attainment â€” Typst",
+                        label: "Combined CO Attainment — Typst",
                         desc: ".typ (+ .pdf)",
                         action: ExportAction::CombinedCo { group_id, typst: true },
                     },
@@ -212,7 +212,7 @@ impl App {
                     .map(|h| h.group.name.clone())
                     .unwrap_or_else(|| format!("Batch #{group_id}"));
                 self.modal = Some(Modal::ExportMenu {
-                    title: format!(" Export Â· {bname} "),
+                    title: format!(" Export · {bname} "),
                     items,
                     sel: 0,
                 });
@@ -288,25 +288,25 @@ impl App {
             KeyCode::Char('x' | 'X') => {
                 let bname = cs.group.name.clone();
                 self.modal = Some(Modal::ExportMenu {
-                    title: format!(" Export Â· {bname} "),
+                    title: format!(" Export · {bname} "),
                     items: vec![
                         ExportItem {
-                            label: "Consolidated Marks â€” CSV",
+                            label: "Consolidated Marks — CSV",
                             desc: ".csv",
                             action: ExportAction::Consolidated { group_id: gid, typst: false },
                         },
                         ExportItem {
-                            label: "Consolidated Marks â€” Typst",
+                            label: "Consolidated Marks — Typst",
                             desc: ".typ (+ .pdf)",
                             action: ExportAction::Consolidated { group_id: gid, typst: true },
                         },
                         ExportItem {
-                            label: "Combined CO Attainment â€” CSV",
+                            label: "Combined CO Attainment — CSV",
                             desc: ".csv",
                             action: ExportAction::CombinedCo { group_id: gid, typst: false },
                         },
                         ExportItem {
-                            label: "Combined CO Attainment â€” Typst",
+                            label: "Combined CO Attainment — Typst",
                             desc: ".typ (+ .pdf)",
                             action: ExportAction::CombinedCo { group_id: gid, typst: true },
                         },
@@ -559,12 +559,12 @@ impl App {
                     let order = g.sort.map(|_| g.order.clone());
                     let mut items = vec![
                         ExportItem {
-                            label: "Assessment Marks â€” CSV",
+                            label: "Assessment Marks — CSV",
                             desc: ".csv",
                             action: ExportAction::Assessment { id, order: order.clone(), typst: false },
                         },
                         ExportItem {
-                            label: "Assessment Marks â€” Typst",
+                            label: "Assessment Marks — Typst",
                             desc: ".typ (+ .pdf)",
                             action: ExportAction::Assessment { id, order, typst: true },
                         },
@@ -576,7 +576,7 @@ impl App {
                             action: ExportAction::Ff876Form(gid),
                         });
                     }
-                    let title = format!(" Export Â· {} Â· {} ", g.name, g.exam_name);
+                    let title = format!(" Export · {} · {} ", g.name, g.exam_name);
                     self.modal = Some(Modal::ExportMenu { title, items, sel: 0 });
                 }
             }

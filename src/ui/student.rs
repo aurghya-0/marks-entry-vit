@@ -107,16 +107,16 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
         ]));
         info_lines.push(Line::from(vec![
             Span::styled("PRN         : ", Style::new().fg(MUTED)),
-            Span::styled(prn_disp, Style::new().fg(ACCENT).bold()),
+            Span::styled(fit_text(prn_disp, 36), Style::new().fg(ACCENT).bold()),
         ]));
         info_lines.push(Line::from(vec![
             Span::styled("Roll Number : ", Style::new().fg(MUTED)),
-            Span::styled(roll_disp, Style::new().fg(Color::White).bold()),
+            Span::styled(fit_text(roll_disp, 36), Style::new().fg(Color::White).bold()),
         ]));
     } else {
         info_lines.push(Line::from(vec![
             Span::styled("Roll Number : ", Style::new().fg(MUTED)),
-            Span::styled(roll_disp, Style::new().fg(Color::White).bold()),
+            Span::styled(fit_text(roll_disp, 36), Style::new().fg(Color::White).bold()),
             Span::raw("   "),
             Span::styled(status_txt, status_style),
         ]));
@@ -208,8 +208,12 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
     } else if !rec.has_marks {
         ("—".into(), Style::new().fg(MUTED))
     } else {
+        let pct = total_max
+            .filter(|tm| *tm > 0.0)
+            .map(|tm| format!(" ({:.1}%)", rec.total / tm * 100.0))
+            .unwrap_or_default();
         let base = match total_max {
-            Some(tm) => format!("{} / {}", db::fmt(rec.total), db::fmt(tm)),
+            Some(tm) => format!("{} / {}{}", db::fmt(rec.total), db::fmt(tm), pct),
             None => db::fmt(rec.total),
         };
         let st = if rec.is_below_pass() {
@@ -236,8 +240,10 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
 }
 
 pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
+    let compact_filters = area.width < 78;
+    let filter_h = if compact_filters { 7 } else { 5 };
     let [filter_area, results_area] =
-        Layout::vertical([Constraint::Length(5), Constraint::Min(6)]).areas(area);
+        Layout::vertical([Constraint::Length(filter_h), Constraint::Min(6)]).areas(area);
 
     let q = &mut app.query;
     let filter_block = Block::bordered()
@@ -248,19 +254,12 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
     let filter_inner = filter_block.inner(filter_area);
     f.render_widget(filter_block, filter_area);
 
-    let [f_row1, _, f_row2] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .areas(filter_inner);
-
     let field_spans = |idx: usize, label: &str, val: String, is_text: bool| -> Vec<Span<'static>> {
         let focused = q.focus == idx;
         let lbl_style = if focused { Style::new().fg(ACCENT_ALT).bold() } else { Style::new().fg(MUTED) };
         let val_style = if focused {
             Style::new().fg(Color::Black).bg(ACCENT_ALT).bold()
-        } else if val == "—" || val == "All" || val == "All batches" {
+        } else if val == "—" || val == "All" || val == "All batches" || val == "All statuses" {
             Style::new().fg(Color::White)
         } else {
             Style::new().fg(ACCENT).bold()
@@ -277,44 +276,79 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         vec![Span::styled(format!("{label}: "), lbl_style), Span::styled(shown, val_style)]
     };
 
-    let [c0, c1, c2] = Layout::horizontal([
-        Constraint::Percentage(38),
-        Constraint::Percentage(34),
-        Constraint::Percentage(28),
-    ])
-    .areas(f_row1);
-    let batch_txt = fit_text(&q.batch_label(), 20);
-    f.render_widget(
-        Paragraph::new(Line::from(field_spans(0, "Search", q.search.clone(), true))),
-        c0,
-    );
-    f.render_widget(
-        Paragraph::new(Line::from(field_spans(1, "Batch", batch_txt, false))),
-        c1,
-    );
-    f.render_widget(
-        Paragraph::new(Line::from(field_spans(2, "Status", q.status.label().into(), false))),
-        c2,
-    );
+    if compact_filters {
+        let [row1, _, row2, _, row3] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(filter_inner);
+        let cols2 = |rect: Rect| {
+            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(rect)
+        };
+        let [a1, b1] = cols2(row1);
+        let [a2, b2] = cols2(row2);
+        let [a3, b3] = cols2(row3);
+        let search_val = fit_text(q.search.trim(), 11);
+        let batch_val = fit_text(&q.batch_label(), 11);
+        let status_val = q.status.label().to_string();
+        let min_val = q.min_total.clone();
+        let max_val = q.max_total.clone();
+        let sort_val = q.sort.label().to_string();
+        f.render_widget(Paragraph::new(Line::from(field_spans(0, "Search", search_val, true))), a1);
+        f.render_widget(Paragraph::new(Line::from(field_spans(1, "Batch", batch_val, false))), b1);
+        f.render_widget(Paragraph::new(Line::from(field_spans(2, "Status", status_val, false))), a2);
+        f.render_widget(Paragraph::new(Line::from(field_spans(3, "Min total", min_val, true))), b2);
+        f.render_widget(Paragraph::new(Line::from(field_spans(4, "Max total", max_val, true))), a3);
+        f.render_widget(Paragraph::new(Line::from(field_spans(5, "Sort", sort_val, false))), b3);
+    } else {
+        let [f_row1, _, f_row2] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(filter_inner);
+        let [c0, c1, c2] = Layout::horizontal([
+            Constraint::Percentage(38),
+            Constraint::Percentage(34),
+            Constraint::Percentage(28),
+        ])
+        .areas(f_row1);
+        let batch_txt = fit_text(&q.batch_label(), 20);
+        f.render_widget(
+            Paragraph::new(Line::from(field_spans(0, "Search", q.search.clone(), true))),
+            c0,
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(field_spans(1, "Batch", batch_txt, false))),
+            c1,
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(field_spans(2, "Status", q.status.label().into(), false))),
+            c2,
+        );
 
-    let [d0, d1, d2] = Layout::horizontal([
-        Constraint::Percentage(38),
-        Constraint::Percentage(34),
-        Constraint::Percentage(28),
-    ])
-    .areas(f_row2);
-    f.render_widget(
-        Paragraph::new(Line::from(field_spans(3, "Min total", q.min_total.clone(), true))),
-        d0,
-    );
-    f.render_widget(
-        Paragraph::new(Line::from(field_spans(4, "Max total", q.max_total.clone(), true))),
-        d1,
-    );
-    f.render_widget(
-        Paragraph::new(Line::from(field_spans(5, "Sort", q.sort.label().into(), false))),
-        d2,
-    );
+        let [d0, d1, d2] = Layout::horizontal([
+            Constraint::Percentage(38),
+            Constraint::Percentage(34),
+            Constraint::Percentage(28),
+        ])
+        .areas(f_row2);
+        f.render_widget(
+            Paragraph::new(Line::from(field_spans(3, "Min total", q.min_total.clone(), true))),
+            d0,
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(field_spans(4, "Max total", q.max_total.clone(), true))),
+            d1,
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(field_spans(5, "Sort", q.sort.label().into(), false))),
+            d2,
+        );
+    }
 
     // Summary stats across matching records
     let mut marked_totals = Vec::new();
@@ -368,11 +402,25 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let show_roster = q.has_roster();
+    let table_w = results_area.width;
+    let wide = table_w >= 96;
+    let show_roster = wide && q.has_roster();
+    let show_batch = table_w >= 64;
+    let show_status = table_w >= 58;
+    let (batch_w, roll_w, marks_w, marks_min) = if wide {
+        (16usize, 12usize, 22usize, 14u16)
+    } else if table_w >= 76 {
+        (12, 10, 10, 10)
+    } else {
+        (10, 8, 8, 8)
+    };
     let vsep = || Cell::from(" │ ").style(Style::new().fg(GRID_LINE));
     let right = |s: String, style: Style| Cell::new(Line::from(s).right_aligned()).style(style);
 
-    let mut hdr_cells = vec![right("#".into(), Style::new().fg(MUTED)), vsep(), Cell::from("Batch")];
+    let mut hdr_cells = vec![right("#".into(), Style::new().fg(MUTED))];
+    if show_batch {
+        hdr_cells.extend([vsep(), Cell::from("Batch")]);
+    }
     if show_roster {
         hdr_cells.extend([vsep(), Cell::from("PRN"), vsep(), Cell::from("Name")]);
     }
@@ -383,9 +431,10 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         Cell::from("Marks"),
         vsep(),
         right("Total".into(), Style::default()),
-        vsep(),
-        Cell::from("Status"),
     ]);
+    if show_status {
+        hdr_cells.extend([vsep(), Cell::from("Status")]);
+    }
     let header = Row::new(hdr_cells)
         .style(Style::new().fg(ACCENT).bg(HDR_BG).bold())
         .bottom_margin(1);
@@ -428,11 +477,10 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
                 ("Pending", Style::new().fg(MUTED))
             };
 
-            let mut cells = vec![
-                right((di + 1).to_string(), idx_style),
-                vsep(),
-                Cell::from(fit_text(&r.batch_name, 16)),
-            ];
+            let mut cells = vec![right((di + 1).to_string(), idx_style)];
+            if show_batch {
+                cells.extend([vsep(), Cell::from(fit_text(&r.batch_name, batch_w))]);
+            }
             if show_roster {
                 let prn = if r.prn.is_empty() { "—".into() } else { fit_text(&r.prn, 14) };
                 let name = if r.name.is_empty() { "—".into() } else { fit_text(&r.name, 18) };
@@ -445,15 +493,20 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
             }
             cells.extend([
                 vsep(),
-                Cell::from(if r.roll_number.trim().is_empty() { "—".into() } else { r.roll_number.clone() }),
+                Cell::from(if r.roll_number.trim().is_empty() {
+                    "—".into()
+                } else {
+                    fit_text(&r.roll_number, roll_w)
+                }),
                 vsep(),
-                Cell::from(fit_text(&marks_str, 22))
+                Cell::from(fit_text(&marks_str, marks_w))
                     .style(if r.absent { Style::new().fg(ABSENT_FG) } else { Style::new().fg(Color::Gray) }),
                 vsep(),
                 right(total_str, total_style),
-                vsep(),
-                Cell::from(status_str).style(status_style),
             ]);
+            if show_status {
+                cells.extend([vsep(), Cell::from(status_str).style(status_style)]);
+            }
 
             let row = Row::new(cells);
             if selected {
@@ -466,7 +519,10 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         })
         .collect();
 
-    let mut widths = vec![Constraint::Length(4), Constraint::Length(3), Constraint::Length(16)];
+    let mut widths = vec![Constraint::Length(4)];
+    if show_batch {
+        widths.extend([Constraint::Length(3), Constraint::Length(batch_w as u16)]);
+    }
     if show_roster {
         widths.extend([
             Constraint::Length(3),
@@ -477,14 +533,15 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
     }
     widths.extend([
         Constraint::Length(3),
-        Constraint::Length(12),
+        Constraint::Length(roll_w as u16),
         Constraint::Length(3),
-        Constraint::Min(14),
+        Constraint::Min(marks_min),
         Constraint::Length(3),
         Constraint::Length(7),
-        Constraint::Length(3),
-        Constraint::Length(8),
     ]);
+    if show_status {
+        widths.extend([Constraint::Length(3), Constraint::Length(8)]);
+    }
 
     let table = Table::new(rows, widths)
         .column_spacing(0)

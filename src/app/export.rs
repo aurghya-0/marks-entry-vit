@@ -65,10 +65,10 @@ impl App {
             let pass_part = cs
                 .group
                 .pass_marks
-                .map(|p| format!(" Â· Pass â‰¥ {}", db::fmt(p)))
+                .map(|p| format!(" · Pass ≥ {}", db::fmt(p)))
                 .unwrap_or_default();
             let sub = format!(
-                "Students: {} Â· Assessments: {}{pass_part}",
+                "Students: {} · Assessments: {}{pass_part}",
                 cs.rows.len(),
                 cs.assessments.len()
             );
@@ -481,13 +481,13 @@ impl App {
             let ov_pct = rep
                 .overall_attainment_pct
                 .map(|v| format!("{v:.1}%"))
-                .unwrap_or_else(|| "â€”".into());
+                .unwrap_or_else(|| "—".into());
             let ov_lvl = rep
                 .mean_level
                 .map(|v| format!("{v:.2} / 3"))
-                .unwrap_or_else(|| "â€”".into());
+                .unwrap_or_else(|| "—".into());
             let sub = format!(
-                "Target: â‰¥ {}% Â· Present: {} Â· Absent (excl.): {} Â· Avg Attainment: {} Â· Mean Level: {}",
+                "Target: ≥ {}% · Present: {} · Absent (excl.): {} · Avg Attainment: {} · Mean Level: {}",
                 db::fmt(target_pct),
                 rep.present,
                 rep.absent,

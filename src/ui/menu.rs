@@ -107,48 +107,70 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
 }
 
 pub(super) fn draw_setup(f: &mut Frame, area: Rect, app: &App) {
-    let r = centered(area, 64, 16);
+    let expanded = area.height >= 19 && area.width >= 66;
+    let form_h = if expanded { 20 } else { 16 };
+    let r = centered(area, 68, form_h.min(area.height));
     let outer = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(ACCENT))
-        .title(" 📝 New entry ");
+        .padding(Padding::horizontal(1))
+        .title(" 📝 New Entry · Create a Batch ");
     let inner = outer.inner(r);
     f.render_widget(outer, r);
-    let [row1, row2, row3, row4, err_rect] = Layout::vertical([
+    let [intro_rect, row1, row2, row3, row4, _spacer, footer_rect] = Layout::vertical([
+        Constraint::Length(if expanded { 1 } else { 0 }),
         Constraint::Length(3),
         Constraint::Length(3),
         Constraint::Length(3),
         Constraint::Length(3),
-        Constraint::Min(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
     ])
     .areas(inner);
+    if expanded {
+        f.render_widget(
+            Paragraph::new(Line::styled(
+                "Fill in the batch details below. Fields marked * are required.",
+                Style::new().fg(MUTED),
+            )),
+            intro_rect,
+        );
+    }
     let [r2_l, r2_r] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(row2);
     let [r3_l, r3_r] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(row3);
 
     let slots = [
-        (row1, "Batch name"),
-        (r2_l, "Students (auto if roster)"),
-        (r2_r, "Questions (1-50)"),
-        (r3_l, "Set max marks per Q? (y/n)"),
-        (r3_r, "Pass total (optional)"),
-        (row4, "Roster CSV/TXT (optional: rolls or PRN,Name,Roll)"),
+        (row1, "Batch name *", "e.g. CSDS-A"),
+        (r2_l, "Students (1–1000) *", "e.g. 60 (roster overrides)"),
+        (r2_r, "Questions (1–50) *", "e.g. 5"),
+        (r3_l, "Per-question max marks? (y/n)", ""),
+        (r3_r, "Pass total (optional)", "e.g. 25"),
+        (row4, "Roster CSV/TXT path (optional)", "e.g. students.csv"),
     ];
-    for (i, (rect, label)) in slots.into_iter().enumerate() {
+    for (i, (rect, label, placeholder)) in slots.into_iter().enumerate() {
         let focused = app.setup.focus == i;
         let style = if focused { Style::new().fg(ACCENT_ALT) } else { Style::new().fg(MUTED) };
-        let text = if i == 3 {
-            if app.setup.fields[3] == "y" {
-                "✅ Yes (set Q1..Qn next)"
-            } else {
-                "⬜ No (Ctrl+M later)"
-            }
+        let toggle_text = if app.setup.fields[3] == "y" {
+            "✅ Yes (set Q1..Qn next)"
         } else {
-            app.setup.fields[i].as_str()
+            "⬜ No (Ctrl+M later)"
         };
+        let (text, placeholder_shown) = if i == 3 {
+            (toggle_text, false)
+        } else if app.setup.fields[i].is_empty() {
+            (placeholder, true)
+        } else {
+            (app.setup.fields[i].as_str(), false)
+        };
+        let paragraph = Paragraph::new(text).block(
+            Block::bordered().border_style(style).title(format!(" {label} ")),
+        );
         f.render_widget(
-            Paragraph::new(text).block(
-                Block::bordered().border_style(style).title(format!(" {label} ")),
-            ),
+            if placeholder_shown {
+                paragraph.style(Style::new().fg(Color::DarkGray))
+            } else {
+                paragraph
+            },
             rect,
         );
         if focused && i != 3 {
@@ -156,8 +178,24 @@ pub(super) fn draw_setup(f: &mut Frame, area: Rect, app: &App) {
             f.set_cursor_position((x.min(rect.right().saturating_sub(2)), rect.y + 1));
         }
     }
-    if let Some(msg) = &app.setup.error {
-        f.render_widget(Paragraph::new(msg.as_str()).style(Style::new().fg(FAIL_FG)).wrap(Wrap { trim: true }), err_rect);
-    }
+    let focus_hint = match app.setup.focus {
+        0 => "Batch name appears in saved lists and exports.",
+        1 => "Students: 1–1000. A roster file overrides this.",
+        2 => "Questions per assessment: 1–50.",
+        3 => "Use y / Space to toggle per-question max marks.",
+        4 => "Optional pass total. Blank disables pass/fail checks.",
+        _ => "CSV: PRN, Name, Roll · TXT: one roll per line.",
+    };
+    let footer_line = match &app.setup.error {
+        Some(msg) => Line::from(vec![
+            Span::styled("⚠ ", Style::new().fg(FAIL_FG).bold()),
+            Span::styled(msg.as_str(), Style::new().fg(FAIL_FG)),
+        ]),
+        None => Line::from(vec![
+            Span::styled("ℹ ", Style::new().fg(ACCENT).bold()),
+            Span::styled(focus_hint, Style::new().fg(MUTED)),
+        ]),
+    };
+    f.render_widget(Paragraph::new(footer_line), footer_rect);
 }
 

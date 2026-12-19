@@ -54,12 +54,12 @@ impl App {
                     title: " Export CO Attainment ".into(),
                     items: vec![
                         ExportItem {
-                            label: "CO Attainment â€” CSV",
+                            label: "CO Attainment — CSV",
                             desc: ".csv",
                             action: ExportAction::CurrentCo { typst: false },
                         },
                         ExportItem {
-                            label: "CO Attainment â€” Typst",
+                            label: "CO Attainment — Typst",
                             desc: ".typ (+ .pdf)",
                             action: ExportAction::CurrentCo { typst: true },
                         },

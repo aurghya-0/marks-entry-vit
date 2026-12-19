@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
     let Some(hub) = app.batch_hub.as_mut() else { return };
+    let compact = area.width < 78;
     let [sum_area, list_area] = Layout::vertical([Constraint::Length(4), Constraint::Min(6)]).areas(area);
 
     let sum_block = Block::bordered()
@@ -25,8 +26,37 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
         .pass_marks
         .map(|p| format!("≥ {}", db::fmt(p)))
         .unwrap_or_else(|| "off".into());
-    f.render_widget(
-        Paragraph::new(vec![
+    let summary_lines = if compact {
+        vec![
+            Line::from(vec![
+                Span::styled("Exams ", Style::new().fg(MUTED)),
+                Span::styled(hub.assessments.len().to_string(), Style::new().fg(ACCENT).bold()),
+                Span::styled(" · Students ", Style::new().fg(MUTED)),
+                Span::styled(hub.group.students.to_string(), Style::new().fg(Color::White).bold()),
+                Span::styled(" · Roster ", Style::new().fg(MUTED)),
+                Span::styled(
+                    if hub.roster_count > 0 {
+                        format!("{} imported", hub.roster_count)
+                    } else {
+                        "not imported (i)".into()
+                    },
+                    Style::new().fg(if hub.roster_count > 0 { PASS_FG } else { MUTED }),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("Pending ", Style::new().fg(MUTED)),
+                Span::styled(
+                    hub.group.missing.to_string(),
+                    Style::new().fg(if hub.group.missing > 0 { ACCENT_ALT } else { PASS_FG }).bold(),
+                ),
+                Span::styled(" · Pass ", Style::new().fg(MUTED)),
+                Span::styled(pass_txt, Style::new().fg(Color::White)),
+                Span::styled(" · CO target ", Style::new().fg(MUTED)),
+                Span::styled(format!("≥ {}%", db::fmt(hub.group.co_target)), Style::new().fg(ACCENT_ALT)),
+            ]),
+        ]
+    } else {
+        vec![
             Line::from(vec![
                 Span::styled("Assessments : ", Style::new().fg(MUTED)),
                 Span::styled(hub.assessments.len().to_string(), Style::new().fg(ACCENT).bold()),
@@ -49,45 +79,73 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
                 Span::styled("   CO Target: ", Style::new().fg(MUTED)),
                 Span::styled(format!("≥ {}%", db::fmt(hub.group.co_target)), Style::new().fg(ACCENT_ALT)),
             ]),
-        ]),
-        sum_inner,
-    );
+        ]
+    };
+    f.render_widget(Paragraph::new(summary_lines), sum_inner);
 
+    let table_title = if hub.assessments.is_empty() {
+        " 📝 Assessments ".to_string()
+    } else {
+        format!(" 📝 Assessments · {} ", hub.assessments.len())
+    };
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(ACCENT))
         .padding(Padding::horizontal(1))
-        .title(Span::styled(" 📝 Assessments (Practicals, Mid Sem, End Sem, ...) ", Style::new().fg(ACCENT).bold()));
+        .title(Span::styled(table_title, Style::new().fg(ACCENT).bold()));
 
     if hub.assessments.is_empty() {
         f.render_widget(
-            Paragraph::new("No assessments in this batch yet. Press n to add one (Mid Sem, Practicals, End Sem).")
-                .style(Style::new().fg(MUTED))
-                .alignment(Alignment::Center)
-                .block(block),
+            Paragraph::new(
+                "No assessments in this batch yet.\nPress n to add one (Mid Sem, Practicals, End Sem, ...).",
+            )
+            .style(Style::new().fg(MUTED))
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true })
+            .block(block),
             list_area,
         );
         return;
     }
 
+    let full = list_area.width >= 96;
+    let medium = !full && list_area.width >= 76;
+    let (assessment_min, perq_w) = if full {
+        (18, 18)
+    } else if medium {
+        (14, 14)
+    } else {
+        (10, 12)
+    };
     let sep = || Cell::from(" │ ").style(Style::new().fg(GRID_LINE));
-    let header = Row::new([
-        Cell::from("ID"),
-        sep(),
-        Cell::from("Assessment"),
-        sep(),
-        Cell::from("Qs"),
-        sep(),
-        Cell::from("Per-Q Max"),
-        sep(),
-        Cell::from("Weight"),
-        sep(),
-        Cell::from("COs"),
-        sep(),
-        Cell::from("Status"),
-    ])
-    .style(Style::new().fg(ACCENT).bg(HDR_BG).bold())
-    .bottom_margin(1);
+
+    let mut header_cells = Vec::new();
+    let mut widths = Vec::new();
+    if full {
+        header_cells.extend([Cell::from("ID"), sep()]);
+        widths.extend([Constraint::Length(4), Constraint::Length(3)]);
+    }
+    header_cells.push(Cell::from("Assessment"));
+    widths.push(Constraint::Min(assessment_min));
+    if full || medium {
+        header_cells.extend([sep(), Cell::from("Qs")]);
+        widths.extend([Constraint::Length(3), Constraint::Length(4)]);
+    }
+    header_cells.extend([sep(), Cell::from("Per-Q Max")]);
+    widths.extend([Constraint::Length(3), Constraint::Length(perq_w)]);
+    if full || medium {
+        header_cells.extend([sep(), Cell::from("Weight")]);
+        widths.extend([Constraint::Length(3), Constraint::Length(12)]);
+    }
+    if full {
+        header_cells.extend([sep(), Cell::from("COs")]);
+        widths.extend([Constraint::Length(3), Constraint::Length(6)]);
+    }
+    header_cells.extend([sep(), Cell::from("Status")]);
+    widths.extend([Constraint::Length(3), Constraint::Length(12)]);
+    let header = Row::new(header_cells)
+        .style(Style::new().fg(ACCENT).bg(HDR_BG).bold())
+        .bottom_margin(1);
 
     let rows = hub.assessments.iter().map(|a| {
         let raw_max = a.raw_max_total();
@@ -101,8 +159,8 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
                 .collect();
             let joined = parts.join(", ");
             match raw_max {
-                Some(tot) => fit_text(&format!("{joined} (={})", db::fmt(tot)), 18),
-                None => fit_text(&joined, 18),
+                Some(tot) => fit_text(&format!("{joined} (={})", db::fmt(tot)), perq_w as usize),
+                None => fit_text(&joined, perq_w as usize),
             }
         };
         let (wt_str, wt_style) = match (a.weight_marks, raw_max) {
@@ -121,52 +179,39 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
         } else {
             Cell::from(format!("• {} empty", a.missing)).style(Style::new().fg(ACCENT_ALT))
         };
-        Row::new([
-            Cell::from(a.id.to_string()),
-            sep(),
-            Cell::from(a.exam_name.clone()).style(Style::new().bold()),
-            sep(),
-            Cell::from(a.questions.to_string()),
-            sep(),
-            Cell::from(per_q_str),
-            sep(),
-            Cell::from(wt_str).style(wt_style),
-            sep(),
-            Cell::from(co_str),
-            sep(),
-            status_cell,
-        ])
+        let mut cells = Vec::new();
+        if full {
+            cells.extend([Cell::from(a.id.to_string()), sep()]);
+        }
+        cells.push(Cell::from(a.exam_name.clone()).style(Style::new().bold()));
+        if full || medium {
+            cells.extend([sep(), Cell::from(a.questions.to_string())]);
+        }
+        cells.extend([sep(), Cell::from(per_q_str)]);
+        if full || medium {
+            cells.extend([sep(), Cell::from(wt_str).style(wt_style)]);
+        }
+        if full {
+            cells.extend([sep(), Cell::from(co_str)]);
+        }
+        cells.extend([sep(), status_cell]);
+        Row::new(cells)
     });
 
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(4),
-            Constraint::Length(3),
-            Constraint::Min(18),
-            Constraint::Length(3),
-            Constraint::Length(4),
-            Constraint::Length(3),
-            Constraint::Length(18),
-            Constraint::Length(3),
-            Constraint::Length(12),
-            Constraint::Length(3),
-            Constraint::Length(6),
-            Constraint::Length(3),
-            Constraint::Length(12),
-        ],
-    )
-    .column_spacing(0)
-    .header(header)
-    .row_highlight_style(Style::new().fg(Color::Black).bg(ACCENT).bold())
-    .highlight_symbol("▶ ")
-    .block(block);
+    let table = Table::new(rows, widths)
+        .column_spacing(0)
+        .header(header)
+        .row_highlight_style(Style::new().fg(Color::Black).bg(ACCENT).bold())
+        .highlight_symbol("▶ ")
+        .block(block);
     f.render_stateful_widget(table, list_area, &mut hub.table_state);
 }
 
 pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
     let Some(cs) = app.consolidated.as_mut() else { return };
-    let [sum_area, table_area] = Layout::vertical([Constraint::Length(4), Constraint::Min(6)]).areas(area);
+    let compact_summary = area.width < 88;
+    let sum_h = if compact_summary { 5 } else { 4 };
+    let [sum_area, table_area] = Layout::vertical([Constraint::Length(sum_h), Constraint::Min(6)]).areas(area);
 
     let total_students = cs.rows.len();
     let mut graded_scores = Vec::new();
@@ -205,65 +250,116 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
     let sum_inner = sum_block.inner(sum_area);
     f.render_widget(sum_block, sum_area);
 
-    let [sl, sr] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(36)]).areas(sum_inner);
-    let pass_line = if let Some(p) = cs.group.pass_marks {
-        Line::from(vec![
-            Span::styled("Pass : ", Style::new().fg(MUTED)),
-            Span::styled(pass_n.to_string(), Style::new().fg(PASS_FG).bold()),
-            Span::styled(format!(" (≥{})  Fail: ", db::fmt(p)), Style::new().fg(MUTED)),
-            Span::styled(
-                fail_n.to_string(),
-                Style::new().fg(if fail_n > 0 { FAIL_FG } else { MUTED }).bold(),
-            ),
-        ])
-        .alignment(Alignment::Right)
-    } else {
-        Line::styled("Pass : off (press p)", Style::new().fg(MUTED)).alignment(Alignment::Right)
-    };
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![
-                Span::styled("Students : ", Style::new().fg(MUTED)),
-                Span::styled(total_students.to_string(), Style::new().fg(Color::White).bold()),
-                Span::styled("   Graded: ", Style::new().fg(MUTED)),
-                Span::styled(graded.to_string(), Style::new().fg(PASS_FG).bold()),
-                Span::styled("   All-Absent: ", Style::new().fg(MUTED)),
-                Span::styled(absent_n.to_string(), Style::new().fg(if absent_n > 0 { ABSENT_FG } else { MUTED })),
-            ]),
-            Line::from(vec![
-                Span::styled("Average  : ", Style::new().fg(MUTED)),
-                Span::styled(format!("{avg_str} {grand_max_str}"), Style::new().fg(ACCENT_ALT).bold()),
-                if cs.unscaled_weights {
-                    Span::styled("   ! Set max marks on weighted exams to scale", Style::new().fg(FAIL_FG).bold())
-                } else {
-                    Span::styled(format!("   Exams: {}", cs.assessments.len()), Style::new().fg(MUTED))
-                },
-            ]),
-        ]),
-        sl,
-    );
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![
-                Span::styled("Row : ", Style::new().fg(MUTED)),
+    let row_pos = if cs.order.is_empty() { 0 } else { cs.row + 1 };
+    if compact_summary {
+        let mut line2 = vec![
+            Span::styled("Average ", Style::new().fg(MUTED)),
+            Span::styled(format!("{avg_str} {grand_max_str}"), Style::new().fg(ACCENT_ALT).bold()),
+        ];
+        if cs.unscaled_weights {
+            line2.push(Span::styled(" · ! set max marks", Style::new().fg(FAIL_FG).bold()));
+        } else {
+            line2.push(Span::styled(
+                format!(" · Exams {}", cs.assessments.len()),
+                Style::new().fg(MUTED),
+            ));
+        }
+        let mut line3 = Vec::new();
+        if let Some(p) = cs.group.pass_marks {
+            line3.extend([
+                Span::styled("Pass ", Style::new().fg(MUTED)),
+                Span::styled(pass_n.to_string(), Style::new().fg(PASS_FG).bold()),
+                Span::styled(format!(" (≥{}) · Fail ", db::fmt(p)), Style::new().fg(MUTED)),
                 Span::styled(
-                    format!("{}/{}", if cs.order.is_empty() { 0 } else { cs.row + 1 }, total_students),
-                    Style::new().fg(ACCENT).bold(),
+                    fail_n.to_string(),
+                    Style::new().fg(if fail_n > 0 { FAIL_FG } else { MUTED }).bold(),
+                ),
+            ]);
+        } else {
+            line3.push(Span::styled("Pass off (press p)", Style::new().fg(MUTED)));
+        }
+        line3.extend([
+            Span::styled(" · Row ", Style::new().fg(MUTED)),
+            Span::styled(format!("{row_pos}/{total_students}"), Style::new().fg(ACCENT).bold()),
+        ]);
+        f.render_widget(
+            Paragraph::new(vec![
+                Line::from(vec![
+                    Span::styled("Students ", Style::new().fg(MUTED)),
+                    Span::styled(total_students.to_string(), Style::new().fg(Color::White).bold()),
+                    Span::styled(" · Graded ", Style::new().fg(MUTED)),
+                    Span::styled(graded.to_string(), Style::new().fg(PASS_FG).bold()),
+                    Span::styled(" · All-absent ", Style::new().fg(MUTED)),
+                    Span::styled(
+                        absent_n.to_string(),
+                        Style::new().fg(if absent_n > 0 { ABSENT_FG } else { MUTED }).bold(),
+                    ),
+                ]),
+                Line::from(line2),
+                Line::from(line3),
+            ]),
+            sum_inner,
+        );
+    } else {
+        let [sl, sr] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(36)]).areas(sum_inner);
+        let pass_line = if let Some(p) = cs.group.pass_marks {
+            Line::from(vec![
+                Span::styled("Pass : ", Style::new().fg(MUTED)),
+                Span::styled(pass_n.to_string(), Style::new().fg(PASS_FG).bold()),
+                Span::styled(format!(" (≥{})  Fail: ", db::fmt(p)), Style::new().fg(MUTED)),
+                Span::styled(
+                    fail_n.to_string(),
+                    Style::new().fg(if fail_n > 0 { FAIL_FG } else { MUTED }).bold(),
                 ),
             ])
-            .alignment(Alignment::Right),
-            pass_line,
-        ]),
-        sr,
-    );
-
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(ACCENT))
-        .padding(Padding::horizontal(1))
-        .title(Span::styled(" 📋 Combined Assessment Totals ", Style::new().fg(ACCENT).bold()));
+            .alignment(Alignment::Right)
+        } else {
+            Line::styled("Pass : off (press p)", Style::new().fg(MUTED)).alignment(Alignment::Right)
+        };
+        f.render_widget(
+            Paragraph::new(vec![
+                Line::from(vec![
+                    Span::styled("Students : ", Style::new().fg(MUTED)),
+                    Span::styled(total_students.to_string(), Style::new().fg(Color::White).bold()),
+                    Span::styled("   Graded: ", Style::new().fg(MUTED)),
+                    Span::styled(graded.to_string(), Style::new().fg(PASS_FG).bold()),
+                    Span::styled("   All-Absent: ", Style::new().fg(MUTED)),
+                    Span::styled(absent_n.to_string(), Style::new().fg(if absent_n > 0 { ABSENT_FG } else { MUTED })),
+                ]),
+                Line::from(vec![
+                    Span::styled("Average  : ", Style::new().fg(MUTED)),
+                    Span::styled(format!("{avg_str} {grand_max_str}"), Style::new().fg(ACCENT_ALT).bold()),
+                    if cs.unscaled_weights {
+                        Span::styled("   ! Set max marks on weighted exams to scale", Style::new().fg(FAIL_FG).bold())
+                    } else {
+                        Span::styled(format!("   Exams: {}", cs.assessments.len()), Style::new().fg(MUTED))
+                    },
+                ]),
+            ]),
+            sl,
+        );
+        f.render_widget(
+            Paragraph::new(vec![
+                Line::from(vec![
+                    Span::styled("Row : ", Style::new().fg(MUTED)),
+                    Span::styled(
+                        format!("{row_pos}/{total_students}"),
+                        Style::new().fg(ACCENT).bold(),
+                    ),
+                ])
+                .alignment(Alignment::Right),
+                pass_line,
+            ]),
+            sr,
+        );
+    }
 
     if cs.order.is_empty() || cs.assessments.is_empty() {
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(ACCENT))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(" 📋 Combined Assessment Totals ", Style::new().fg(ACCENT).bold()));
         f.render_widget(
             Paragraph::new("No student marks to consolidate yet.")
                 .style(Style::new().fg(MUTED))
@@ -291,20 +387,36 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
 
     let n_exams = cs.assessments.len();
     let idx_w = 3u16;
-    let prn_w = 10u16;
-    let name_w = 15u16;
-    let roll_w = 10u16;
-    let col_w = 13u16;
-    let grand_w = 13u16;
-    let status_w = 7u16;
-    let fixed_w = idx_w + 3 + if cs.has_roster { prn_w + 3 + name_w + 3 } else { 0 } + roll_w + 3 + grand_w + 3 + status_w + 4;
+    let (prn_w, name_w, roll_w, col_w, grand_w, status_w) = if table_area.width >= 100 {
+        (10, 15, 10, 13, 13, 7)
+    } else if table_area.width >= 80 {
+        (8, 12, 9, 10, 10, 6)
+    } else {
+        (8, 10, 8, 9, 9, 6)
+    };
+    let show_roster = cs.has_roster && table_area.width >= 80;
+    let fixed_w = idx_w + 3 + if show_roster { prn_w + 3 + name_w + 3 } else { 0 } + roll_w + 3 + grand_w + 3 + status_w + 4;
     let avail = table_area.width.saturating_sub(fixed_w);
     let n_vis = ((avail / (col_w + 3)) as usize).clamp(1, n_exams);
     cs.col_off = cs.col_off.min(n_exams - n_vis);
     let off = cs.col_off;
 
+    let exam_span = if n_vis < n_exams {
+        format!(" · Exams {}-{}/{}", off + 1, off + n_vis, n_exams)
+    } else {
+        String::new()
+    };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(ACCENT))
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(
+            format!(" 📋 Combined Assessment Totals{exam_span} "),
+            Style::new().fg(ACCENT).bold(),
+        ));
+
     let mut hdr_cells = vec![right("#".into(), Style::new().fg(MUTED))];
-    if cs.has_roster {
+    if show_roster {
         hdr_cells.extend([vsep(), Cell::from("PRN"), vsep(), Cell::from("Name")]);
     }
     hdr_cells.extend([vsep(), Cell::from(roll_hdr)]);
@@ -352,7 +464,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
             let selected = di == cs.row;
             let idx_style = if selected { Style::new().fg(ACCENT).bold() } else { Style::new().fg(MUTED) };
             let mut cells = vec![right((di + 1).to_string(), idx_style)];
-            if cs.has_roster {
+            if show_roster {
                 cells.extend([
                     vsep(),
                     Cell::from(if r.prn.is_empty() { "—".into() } else { fit_text(&r.prn, prn_w as usize) }),
@@ -418,7 +530,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         .collect();
 
     let mut widths = vec![Constraint::Length(idx_w)];
-    if cs.has_roster {
+    if show_roster {
         widths.extend([
             Constraint::Length(3),
             Constraint::Length(prn_w),

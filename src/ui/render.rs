@@ -8,8 +8,105 @@ use super::modals::{draw_input_modal, draw_per_q_modal};
 use super::student::{draw_query, draw_student};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    let student_help: &[(&str, &str)] = if app.student_view.typing_lookup {
+        &[("Enter", "show marksheet"), ("Esc", "back")]
+    } else {
+        &[("←→", "student"), ("↑↓", "questions"), ("/", "find"), ("x", "export"), ("Esc", "back")]
+    };
+    let help_items: &[(&str, &str)] = match app.screen {
+        Screen::Menu => &[
+            ("↑↓", "select"),
+            ("Enter", "open"),
+            ("n/v/m/s", "jump"),
+            ("q", "quit"),
+        ],
+        Screen::Setup => &[("Tab/↑↓", "field"), ("Enter", "next/start"), ("Esc", "back")],
+        Screen::Entry => &[
+            ("←↑↓→", "move"),
+            ("A", "absent"),
+            ("Ctrl+Z", "undo"),
+            ("Ctrl+M", "max"),
+            ("Ctrl+O", "COs"),
+            ("Ctrl+S", "CSV"),
+            ("Ctrl+N/+D", "row"),
+            ("Esc", "back"),
+        ],
+        Screen::List => &[
+            ("↑↓", "select"),
+            ("Enter", "open"),
+            ("c", "consolidated"),
+            ("/", "query"),
+            ("i", "roster"),
+            ("x", "export"),
+            ("d", "delete"),
+            ("Esc", "back"),
+        ],
+        Screen::Batch => &[
+            ("↑↓", "select"),
+            ("Enter", "open"),
+            ("n", "+ exam"),
+            ("m", "max/Q"),
+            ("c", "consolidated"),
+            ("a", "COs"),
+            ("w", "weight"),
+            ("e", "rename"),
+            ("i", "roster"),
+            ("x", "export"),
+            ("d", "delete"),
+            ("Esc", "back"),
+        ],
+        Screen::View => &[
+            ("←↑↓→", "move"),
+            ("[ ]", "exam"),
+            ("Enter", "student"),
+            ("r/t", "sort"),
+            ("p/m/c/w", "rules"),
+            ("a", "COs"),
+            ("e", "edit"),
+            ("x", "export"),
+            ("Esc", "back"),
+        ],
+        Screen::Consolidated => &[
+            ("←↑↓→", "move"),
+            ("r/t", "sort"),
+            ("p", "pass"),
+            ("a", "COs"),
+            ("x", "export"),
+            ("Esc", "back"),
+        ],
+        Screen::Attainment => {
+            if matches!(app.attain_mode, AttainMode::Combined { .. }) {
+                &[("←→/t", "target %"), ("↑↓", "select"), ("x", "export"), ("Esc", "back")]
+            } else {
+                &[
+                    ("c", "map COs"),
+                    ("m", "max marks"),
+                    ("←→/t", "target %"),
+                    ("↑↓", "select"),
+                    ("x", "export"),
+                    ("Esc", "back"),
+                ]
+            }
+        }
+        Screen::Query => &[
+            ("Tab", "filter"),
+            ("←→", "option"),
+            ("↑↓", "row"),
+            ("Enter", "open"),
+            ("Ctrl+X", "export"),
+            ("Ctrl+R", "reset"),
+            ("Esc", "back"),
+        ],
+        Screen::Student => student_help,
+    };
+    let footer_help = help_lines(help_items, f.area().width.saturating_sub(1) as usize, 2);
+    let status_line = app.status.as_ref().map(|(msg, ok)| {
+        Line::styled(msg.clone(), Style::new().fg(if *ok { PASS_FG } else { FAIL_FG }))
+    });
+    let footer_h = (footer_help.len() + usize::from(status_line.is_some())).clamp(2, 3) as u16;
     let [head, body, foot] =
-        Layout::vertical([Constraint::Length(2), Constraint::Min(5), Constraint::Length(2)]).areas(f.area());
+        Layout::vertical([Constraint::Length(2), Constraint::Min(5), Constraint::Length(footer_h)])
+            .areas(f.area());
 
     let subtitle = match app.screen {
         Screen::Menu => "Main menu",
@@ -55,103 +152,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Screen::Student => draw_student(f, body, app),
     }
 
-    let help = match app.screen {
-        Screen::Menu => help_line(&[
-            ("↑↓", "select"),
-            ("Enter", "open"),
-            ("n/v/m/s", "jump"),
-            ("q", "quit"),
-        ]),
-        Screen::Setup => help_line(&[("Tab/↑↓", "field"), ("Enter", "next/start"), ("Esc", "back")]),
-        Screen::Entry => help_line(&[
-            ("←↑↓→", "move"),
-            ("A", "absent"),
-            ("Ctrl+Z", "undo"),
-            ("Ctrl+M", "max"),
-            ("Ctrl+O", "COs"),
-            ("Ctrl+S", "CSV"),
-            ("Ctrl+N/+D", "row"),
-            ("Esc", "back"),
-        ]),
-        Screen::List => help_line(&[
-            ("↑↓", "select"),
-            ("Enter", "open"),
-            ("c", "consolidated"),
-            ("/", "query"),
-            ("i", "roster"),
-            ("x", "export"),
-            ("d", "delete"),
-            ("Esc", "back"),
-        ]),
-        Screen::Batch => help_line(&[
-            ("↑↓", "select"),
-            ("Enter", "open"),
-            ("n", "+ exam"),
-            ("m", "max/Q"),
-            ("c", "consolidated"),
-            ("a", "COs"),
-            ("w", "weight"),
-            ("e", "rename"),
-            ("i", "roster"),
-            ("x", "export"),
-            ("d", "delete"),
-            ("Esc", "back"),
-        ]),
-        Screen::View => help_line(&[
-            ("←↑↓→", "move"),
-            ("[ ]", "exam"),
-            ("Enter", "student"),
-            ("r/t", "sort"),
-            ("p/m/c/w", "rules"),
-            ("a", "COs"),
-            ("e", "edit"),
-            ("x", "export"),
-            ("Esc", "back"),
-        ]),
-        Screen::Consolidated => help_line(&[
-            ("←↑↓→", "move"),
-            ("r/t", "sort"),
-            ("p", "pass"),
-            ("a", "COs"),
-            ("x", "export"),
-            ("Esc", "back"),
-        ]),
-        Screen::Attainment => {
-            if matches!(app.attain_mode, AttainMode::Combined { .. }) {
-                help_line(&[("←→/t", "target %"), ("↑↓", "select"), ("x", "export"), ("Esc", "back")])
-            } else {
-                help_line(&[
-                    ("c", "map COs"),
-                    ("m", "max marks"),
-                    ("←→/t", "target %"),
-                    ("↑↓", "select"),
-                    ("x", "export"),
-                    ("Esc", "back"),
-                ])
-            }
-        }
-        Screen::Query => help_line(&[
-            ("Tab", "filter"),
-            ("←→", "option"),
-            ("↑↓", "row"),
-            ("Enter", "open"),
-            ("Ctrl+X", "export"),
-            ("Ctrl+R", "reset"),
-            ("Esc", "back"),
-        ]),
-        Screen::Student => {
-            if app.student_view.typing_lookup {
-                help_line(&[("Enter", "show marksheet"), ("Esc", "back")])
-            } else {
-                help_line(&[("←→", "student"), ("↑↓", "questions"), ("/", "find"), ("x", "export"), ("Esc", "back")])
-            }
-        }
-    };
-    let mut lines = vec![help];
-    if let Some((msg, ok)) = &app.status {
-        lines.push(Line::styled(msg.clone(), Style::new().fg(if *ok { PASS_FG } else { FAIL_FG })));
+    let mut footer_lines = footer_help;
+    if let Some(line) = status_line {
+        footer_lines.push(line);
     }
-    f.render_widget(Paragraph::new(lines).alignment(Alignment::Left), foot);
+    f.render_widget(Paragraph::new(footer_lines).alignment(Alignment::Left), foot);
 
     if let Some(modal) = &app.modal {
         match modal {

@@ -109,10 +109,10 @@ pub enum QuerySort {
 impl QuerySort {
     pub fn label(self) -> &'static str {
         match self {
-            QuerySort::TotalDesc => "Total â†“",
-            QuerySort::TotalAsc => "Total â†‘",
-            QuerySort::RollAsc => "Roll â†‘",
-            QuerySort::RollDesc => "Roll â†“",
+            QuerySort::TotalDesc => "Total ↓",
+            QuerySort::TotalAsc => "Total ↑",
+            QuerySort::RollAsc => "Roll ↑",
+            QuerySort::RollDesc => "Roll ↓",
             QuerySort::Batch => "Batch",
         }
     }
@@ -341,12 +341,12 @@ impl App {
                 title: " Export Query Results ".into(),
                 items: vec![
                     ExportItem {
-                        label: "Query Matches â€” CSV",
+                        label: "Query Matches — CSV",
                         desc: "marks_query.csv",
                         action: ExportAction::Query { typst: false },
                     },
                     ExportItem {
-                        label: "Query Matches â€” Typst",
+                        label: "Query Matches — Typst",
                         desc: "marks_query.typ (+ .pdf)",
                         action: ExportAction::Query { typst: true },
                     },
@@ -617,7 +617,7 @@ impl App {
                     self.modal = Some(Modal::ExportMenu {
                         title: " Export Student Marksheet ".into(),
                         items: vec![ExportItem {
-                            label: "Student Marksheet â€” Typst",
+                            label: "Student Marksheet — Typst",
                             desc: ".typ (+ .pdf)",
                             action: ExportAction::StudentTypst,
                         }],

@@ -110,7 +110,7 @@ impl App {
                 } else if !(1..=50).contains(&questions) {
                     Some((1, "Questions must be between 1 and 50.".into()))
                 } else if students_override.is_err() {
-                    Some((2, "Students must be 1â€“1000 or blank (uses batch roster).".into()))
+                    Some((2, "Students must be 1–1000 or blank (uses batch roster).".into()))
                 } else if weight_marks.is_err() {
                     Some((3, "Weight/scale marks must be positive or blank.".into()))
                 } else {
@@ -486,7 +486,7 @@ impl App {
                 }
             }
         }
-        self.status = Some((format!("CO attainment target set to â‰¥ {}%.", db::fmt(val)), true));
+        self.status = Some((format!("CO attainment target set to ≥ {}%.", db::fmt(val)), true));
     }
 
     pub(super) fn key_co_target_modal(&mut self, key: KeyEvent, mut buf: String, _err: Option<String>) {
