@@ -971,19 +971,25 @@ fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
 
     let roll_hdr = match cs.sort {
         Some(SortOrder { field: SortField::Roll, dir }) => format!("Roll {}", arrow(dir)),
-        _ => "Roll Number".into(),
+        _ => "Roll".into(),
     };
     let tot_hdr = match (cs.grand_max(), cs.sort) {
         (Some(gm), Some(SortOrder { field: SortField::Total, dir })) => format!("Grand (/{}) {}", db::fmt(gm), arrow(dir)),
         (Some(gm), _) => format!("Grand (/{})", db::fmt(gm)),
         (None, Some(SortOrder { field: SortField::Total, dir })) => format!("Grand {}", arrow(dir)),
-        (None, _) => "Grand Total".into(),
+        (None, _) => "Grand".into(),
     };
 
     let n_exams = cs.assessments.len();
-    let fixed_w = 4 + 3 + if cs.has_roster { 12 + 3 + 18 + 3 } else { 0 } + 12 + 3 + 14 + 3 + 8 + 4;
+    let idx_w = 3u16;
+    let prn_w = 10u16;
+    let name_w = 15u16;
+    let roll_w = 10u16;
+    let col_w = 13u16;
+    let grand_w = 13u16;
+    let status_w = 7u16;
+    let fixed_w = idx_w + 3 + if cs.has_roster { prn_w + 3 + name_w + 3 } else { 0 } + roll_w + 3 + grand_w + 3 + status_w + 4;
     let avail = table_area.width.saturating_sub(fixed_w);
-    let col_w = 14u16;
     let n_vis = ((avail / (col_w + 3)) as usize).clamp(1, n_exams);
     cs.col_off = cs.col_off.min(n_exams - n_vis);
     let off = cs.col_off;
@@ -996,14 +1002,23 @@ fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
     for i in 0..n_vis {
         let ai = off + i;
         let a = &cs.assessments[ai];
-        let mut lbl = match a.effective_max() {
-            Some(m) => format!("{} (/{})", fit_text(&a.exam_name, 8), db::fmt(m)),
-            None => fit_text(&a.exam_name, 13),
+        let has_l = i == 0 && off > 0;
+        let has_r = i + 1 == n_vis && off + n_vis < n_exams;
+        let max_chars = (col_w as usize)
+            .saturating_sub(if has_l { 2 } else { 0 } + if has_r { 2 } else { 0 });
+        let raw_lbl = match a.effective_max() {
+            Some(m) => {
+                let suffix = format!(" (/{})", db::fmt(m));
+                let name_budget = max_chars.saturating_sub(suffix.chars().count()).max(3);
+                format!("{}{}", fit_text(&a.exam_name, name_budget), suffix)
+            }
+            None => fit_text(&a.exam_name, max_chars),
         };
-        if i == 0 && off > 0 {
+        let mut lbl = fit_text(&raw_lbl, max_chars);
+        if has_l {
             lbl = format!("◀ {lbl}");
         }
-        if i + 1 == n_vis && off + n_vis < n_exams {
+        if has_r {
             lbl = format!("{lbl} ▶");
         }
         hdr_cells.push(vsep());
@@ -1031,14 +1046,18 @@ fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
             if cs.has_roster {
                 cells.extend([
                     vsep(),
-                    Cell::from(if r.prn.is_empty() { "—".into() } else { fit_text(&r.prn, 12) }),
+                    Cell::from(if r.prn.is_empty() { "—".into() } else { fit_text(&r.prn, prn_w as usize) }),
                     vsep(),
-                    Cell::from(if r.name.is_empty() { "—".into() } else { fit_text(&r.name, 18) }),
+                    Cell::from(if r.name.is_empty() { "—".into() } else { fit_text(&r.name, name_w as usize) }),
                 ]);
             }
             cells.extend([
                 vsep(),
-                Cell::from(if r.roll_number.trim().is_empty() { "—".into() } else { r.roll_number.clone() }),
+                Cell::from(if r.roll_number.trim().is_empty() {
+                    "—".into()
+                } else {
+                    fit_text(&r.roll_number, roll_w as usize)
+                }),
             ]);
             for i in 0..n_vis {
                 let c = &r.cells[off + i];
@@ -1089,24 +1108,24 @@ fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         })
         .collect();
 
-    let mut widths = vec![Constraint::Length(4)];
+    let mut widths = vec![Constraint::Length(idx_w)];
     if cs.has_roster {
         widths.extend([
             Constraint::Length(3),
-            Constraint::Length(12),
+            Constraint::Length(prn_w),
             Constraint::Length(3),
-            Constraint::Length(18),
+            Constraint::Length(name_w),
         ]);
     }
-    widths.extend([Constraint::Length(3), Constraint::Length(12)]);
+    widths.extend([Constraint::Length(3), Constraint::Length(roll_w)]);
     for _ in 0..n_vis {
         widths.extend([Constraint::Length(3), Constraint::Length(col_w)]);
     }
     widths.extend([
         Constraint::Length(3),
-        Constraint::Length(14),
+        Constraint::Length(grand_w),
         Constraint::Length(3),
-        Constraint::Length(8),
+        Constraint::Length(status_w),
     ]);
 
     let table = Table::new(rows, widths).column_spacing(0).header(header).block(block);
