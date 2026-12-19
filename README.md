@@ -3,11 +3,72 @@
 Windows-friendly Rust CLI for entering exam marks per batch.
 
 Build: `cargo build --release` (Windows: `target\release\marks-entry-vit.exe`; SQLite is bundled, so only the MSVC build tools are needed).
+Run tests: `cargo test`.
 
-Full-screen terminal UI (ratatui). Run it from any folder; it creates `marks.db` and exports via a unified export menu (`x`, or `Ctrl+X` in Marks Query) offering CSV, printable Typst `.typ` reports (auto-compiled to `.pdf` if `typst` is installed on your `PATH`), and the VIT **FF: 876** acknowledgement form.
+Full-screen terminal UI (ratatui). Run it from any folder; it creates `marks.db` and exports via a unified export menu (`x`, or `Ctrl+X` in Marks Query) offering CSV, PDF reports via Typst (keeps `.typ` only if `typst` is not installed on your `PATH`), and the VIT **FF: 876** acknowledgement form.
+
+## Project Structure
+
+```text
+src/
+├── main.rs                 # Terminal setup and event loop
+├── app.rs                  # App module root and public re-exports
+├── app/
+│   ├── model.rs            # Screens, modal/action types, setup state
+│   ├── grid.rs             # Editable marks grid
+│   ├── sort.rs             # Roll/total sort types and comparison helpers
+│   ├── query.rs            # Marks query and student marksheet state
+│   ├── analysis.rs         # Batch hub, consolidated sheet, CO attainment reports
+│   ├── entry.rs            # Menu, setup, and marks entry handlers
+│   ├── batches.rs          # Saved batches, assessment hub, consolidated view
+│   ├── modals.rs           # Per-question, CO, import, export, and FF:876 modals
+│   ├── export.rs           # Export actions and file writers
+│   ├── attainment.rs       # CO attainment screen handlers
+│   └── tests.rs            # App/UI behavior tests
+├── db.rs                   # Database module root and public re-exports
+├── db/
+│   ├── model.rs            # Shared database types and constants
+│   ├── schema.rs           # Schema creation and migrations
+│   ├── batches.rs          # Batch/assessment CRUD and marks updates
+│   ├── students.rs         # Roster CSV/TXT parsing and import
+│   ├── csv_export.rs       # CSV export helpers and writers
+│   ├── typst.rs            # Typst report generation and compilation
+│   ├── ff876.rs            # FF:876 metadata persistence and Typst form export
+│   └── tests.rs            # Database/export tests
+├── ui.rs                   # UI module root and `draw` re-export
+└── ui/
+    ├── common.rs           # Shared colors, help lines, and layout helpers
+    ├── render.rs           # Top-level frame, header, body, footer, and modals
+    ├── menu.rs             # Main menu and setup screens
+    ├── list.rs             # Saved batches list
+    ├── batch.rs            # Batch assessment hub and consolidated marks
+    ├── grid.rs             # Editable grid, averages, and overview panel
+    ├── student.rs          # Student marksheet and marks query screens
+    ├── attainment.rs       # CO attainment screen
+    ├── modals.rs           # Input and per-question modal renderers
+    └── tests.rs            # Rendering tests
+```
+
+### Output Folder Layout
+
+All exported files are automatically organized under `exports/`:
+
+```text
+marks.db
+exports/
+├── <Batch>/
+│   ├── assessments/      # <exam>_<id>.csv, .typ, .pdf
+│   ├── consolidated/     # <batch>_consolidated.csv, .typ, .pdf
+│   ├── co_attainment/    # assessment_<id>_co_attainment.*, combined_co_attainment.*
+│   ├── students/         # <roll>_marksheet.typ, .pdf
+│   └── forms/            # FF876_acknowledgement.typ, .pdf
+└── queries/              # marks_query.csv, .typ, .pdf
+```
+
+## Features
 
 - **New entry**: batch name, number of students and questions, optional per-question max marks (`y` in setup opens a dedicated `Q1..Qn` max-marks editor, or press `Ctrl+M` anytime in `Entry`), an optional passing total threshold (totals below it are highlighted red), and an optional roster CSV/TXT (`PRN, Name, Roll Number` CSV or 1-roll-per-line TXT to pre-fill roll numbers), then fill a spreadsheet-style grid (roll number + marks per question, live totals). Every entry is saved to `marks.db` as you move off a cell, so nothing is lost if you quit or crash. `Tab`/`Enter` next cell, arrows move, `A` in a marks cell marks the student absent (shown as `A`, `Absent` in the total; typing a mark or Backspace undoes it), `Ctrl+Z` undoes cell/absent/row edits, `Ctrl+M` edits per-question max marks, `Ctrl+O` maps COs per question, `Ctrl+N`/`Ctrl+D` add/delete a row, `Ctrl+S` checks everything is filled in (and within max marks) and writes the CSV.
-- **Multiple assessments per batch & Consolidated sheet**: inside Saved batches (`v`), open a batch (`Enter`) to view all its assessments (e.g., Mid Sem, Practicals, End Sem) sharing one imported roster (`i`). Press `n` to add an assessment (with optional per-question max marks & weightage/scaling), `m` to edit per-question max marks, `w` to scale/weight totals, `c` for the Consolidated Marks table, `x` to open the **Export menu** (assessment CSV/Typst, consolidated CSV/Typst, combined CO attainment CSV/Typst, or VIT **FF: 876** ESE answer-book viewing form with per-batch saved metadata), and `[`/`]` inside an assessment to switch between exams.
+- **Multiple assessments per batch & Consolidated sheet**: inside Saved batches (`v`), open a batch (`Enter`) to view all its assessments (e.g., Mid Sem, Practicals, End Sem) sharing one imported roster (`i`). Press `n` to add an assessment (with optional per-question max marks & weightage/scaling), `m` to edit per-question max marks, `w` to scale/weight totals, `c` for the Consolidated Marks table, `x` to open the **Export menu** (assessment CSV/Typst, consolidated CSV/Typst, combined CO attainment CSV/Typst, or VIT **FF: 876** ESE answer-book viewing form with per-batch saved metadata and a choice of Roll Number / PRN identifiers, including neither), and `[`/`]` inside an assessment to switch between exams.
 - **Course Outcome (CO) Attainment**: tag questions with COs (`c` in Assessment Details or `Ctrl+O` in Entry) and press `a` on an assessment or in the Batch Hub / Consolidated view to calculate present-only attainment across all three views:
   - **Class Average & Avg %** (against combined max marks of questions mapped to that CO)
   - **Threshold Attainment** (`attained / present` count and `Attain %` meeting the batch target %, adjustable via `t` or `←`/`→` / `-`/`+` in 5% steps)

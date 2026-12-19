@@ -1,0 +1,648 @@
+﻿    use super::*;
+    use ratatui::crossterm::event::KeyModifiers;
+
+    fn sample_grid() -> Grid {
+        let cells = vec![
+            vec!["23BCE10".into(), "4".into(), "6".into()],      // total 10
+            vec!["23bce2".into(), "8".into(), "7.5".into()],     // total 15.5
+            vec!["23BCE01".into(), ABSENT.into(), ABSENT.into()], // absent
+            vec!["".into(), "5".into(), "5".into()],             // blank roll, total 10
+            vec!["23BCE3".into(), "2".into(), "3".into()],       // total 5
+        ];
+        Grid::blank(Some(1), "Test".into(), 2, cells, None, vec![None; 2])
+    }
+
+    fn rolls_in_order(g: &Grid) -> Vec<&str> {
+        g.order.iter().map(|&ri| g.cells[ri][0].as_str()).collect()
+    }
+
+    #[test]
+    fn sort_by_roll_asc_and_desc_keeps_blanks_last() {
+        let mut g = sample_grid();
+        g.apply_sort(Some(SortOrder { field: SortField::Roll, dir: SortDir::Asc }));
+        assert_eq!(rolls_in_order(&g), vec!["23BCE01", "23bce2", "23BCE3", "23BCE10", ""]);
+
+        g.apply_sort(Some(SortOrder { field: SortField::Roll, dir: SortDir::Desc }));
+        assert_eq!(rolls_in_order(&g), vec!["23BCE10", "23BCE3", "23bce2", "23BCE01", ""]);
+
+        g.apply_sort(None);
+        assert_eq!(g.order, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn sort_by_total_asc_and_desc_keeps_absent_last() {
+        let mut g = sample_grid();
+        g.apply_sort(Some(SortOrder { field: SortField::Total, dir: SortDir::Asc }));
+        // Totals: 5 ("23BCE3"), 10 ("23BCE10"), 10 (""), 15.5 ("23bce2"), Absent ("23BCE01")
+        assert_eq!(rolls_in_order(&g), vec!["23BCE3", "23BCE10", "", "23bce2", "23BCE01"]);
+
+        g.apply_sort(Some(SortOrder { field: SortField::Total, dir: SortDir::Desc }));
+        // Totals: 15.5 ("23bce2"), 10 ("23BCE10"), 10 (""), 5 ("23BCE3"), Absent ("23BCE01")
+        assert_eq!(rolls_in_order(&g), vec!["23bce2", "23BCE10", "", "23BCE3", "23BCE01"]);
+    }
+
+    #[test]
+    fn sorting_keeps_cursor_on_selected_student_and_restores_on_edit() {
+        let conn = Connection::open_in_memory().unwrap();
+        let mut app = App::new(conn);
+        app.grid = Some(sample_grid());
+        app.screen = Screen::View;
+
+        // Start on row 4 ("23BCE3", actual index 4).
+        app.grid.as_mut().unwrap().row = 4;
+
+        // Press 'r' -> Roll Asc: ["23BCE01", "23bce2", "23BCE3", "23BCE10", ""]
+        app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.sort, Some(SortOrder { field: SortField::Roll, dir: SortDir::Asc }));
+        assert_eq!(g.order[g.row], 4);
+        assert_eq!(g.row, 2);
+
+        // Press 'r' -> Roll Desc: ["23BCE10", "23BCE3", "23bce2", "23BCE01", ""]
+        app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.sort, Some(SortOrder { field: SortField::Roll, dir: SortDir::Desc }));
+        assert_eq!(g.order[g.row], 4);
+        assert_eq!(g.row, 1);
+
+        // Press 't' -> switches to Total Asc: ["23BCE3", "23BCE10", "", "23bce2", "23BCE01"]
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.sort, Some(SortOrder { field: SortField::Total, dir: SortDir::Asc }));
+        assert_eq!(g.order[g.row], 4);
+        assert_eq!(g.row, 0);
+
+        // Press 'e' -> enters Entry in DB row order, keeping cursor on actual index 4.
+        app.on_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Entry);
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.sort, None);
+        assert_eq!(g.row, 4);
+    }
+
+    #[test]
+    fn key_view_cycles_sort_off_and_clears_on_back() {
+        let conn = Connection::open_in_memory().unwrap();
+        let mut app = App::new(conn);
+        app.grid = Some(sample_grid());
+        app.screen = Screen::View;
+
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        assert_eq!(app.view_sort, Some(SortOrder { field: SortField::Total, dir: SortDir::Asc }));
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        assert_eq!(app.view_sort, Some(SortOrder { field: SortField::Total, dir: SortDir::Desc }));
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE));
+        assert_eq!(app.view_sort, None);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        assert_eq!(app.view_sort, Some(SortOrder { field: SortField::Roll, dir: SortDir::Asc }));
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::List);
+        assert_eq!(app.view_sort, None);
+    }
+
+    #[test]
+    fn below_pass_highlights_only_non_absent_rows_with_marks() {
+        let mut g = sample_grid();
+        // Add a row with no marks entered yet (blank marks, not absent).
+        g.cells.push(vec!["23BCE99".into(), String::new(), String::new()]);
+        g.apply_sort(None);
+
+        assert!(!g.is_below_pass(4));
+        g.pass_marks = Some(10.0);
+
+        // Totals: row 0 = 10 (>= 10), row 1 = 15.5, row 2 = Absent, row 3 = 10, row 4 = 5 (< 10), row 5 = blank
+        assert!(!g.is_below_pass(0));
+        assert!(!g.is_below_pass(1));
+        assert!(!g.is_below_pass(2));
+        assert!(!g.is_below_pass(3));
+        assert!(g.is_below_pass(4));
+        assert!(!g.is_below_pass(5));
+    }
+
+    #[test]
+    fn pass_modal_updates_and_clears_threshold() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "Test", 2, 5, None, &[]).unwrap();
+        let mut app = App::new(conn);
+        let mut g = sample_grid();
+        g.id = Some(id);
+        app.grid = Some(g);
+        app.screen = Screen::View;
+
+        app.on_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::PassInput(ref s, None)) if s.is_empty()));
+
+        for c in "12.5".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert_eq!(app.grid.as_ref().unwrap().pass_marks, Some(12.5));
+        assert_eq!(db::load(&app.conn, id).unwrap().unwrap().0.pass_marks, Some(12.5));
+        assert!(app.grid.as_ref().unwrap().is_below_pass(0)); // 10 < 12.5
+        assert!(!app.grid.as_ref().unwrap().is_below_pass(1)); // 15.5 >= 12.5
+
+        // Re-open modal and clear with Delete + Enter.
+        app.on_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::PassInput(ref s, None)) if s == "12.5"));
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().pass_marks, None);
+        assert_eq!(db::load(&app.conn, id).unwrap().unwrap().0.pass_marks, None);
+        assert!(!app.grid.as_ref().unwrap().is_below_pass(0));
+    }
+
+    #[test]
+    fn import_modal_loads_roster_and_joins_in_view() {
+        let dir = std::env::temp_dir();
+        let csv_path = dir.join(format!("marks_entry_app_roster_{}.csv", std::process::id()));
+        std::fs::write(
+            &csv_path,
+            "PRN,Name,Roll Number\n231001,Aarav Sharma,23BCE10\n231002,Diya Patel,23bce2\n",
+        )
+        .unwrap();
+
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "Quiz", 2, 2, None, &[]).unwrap();
+        db::set_roll(&conn, id, 0, "23BCE10").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        db::set_roll(&conn, id, 1, "23bce2").unwrap();
+        db::set_mark(&conn, id, 1, 1, Some(9.0)).unwrap();
+
+        let mut app = App::new(conn);
+        app.open_view(id);
+        assert!(!app.grid.as_ref().unwrap().has_roster());
+
+        app.on_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::ImportInput(bid, _, None)) if bid == id));
+
+        for c in csv_path.to_str().unwrap().chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let _ = std::fs::remove_file(&csv_path);
+
+        assert!(app.modal.is_none());
+        let g = app.grid.as_ref().unwrap();
+        assert!(g.has_roster());
+        assert_eq!(g.student_for(0).unwrap().prn, "231001");
+        assert_eq!(g.student_for(1).unwrap().name, "Diya Patel");
+    }
+
+    #[test]
+    fn question_avg_and_total_avg_exclude_absent_and_blank_cells() {
+        let mut g = sample_grid();
+        // Present rows:
+        // row 0: [4, 6] => 10
+        // row 1: [8, 7.5] => 15.5
+        // row 2: Absent
+        // row 3: [5, 5] => 10
+        // row 4: [2, 3] => 5
+        // Q1 avg = (4 + 8 + 5 + 2) / 4 = 4.75
+        // Q2 avg = (6 + 7.5 + 5 + 3) / 4 = 5.375
+        // Total avg = (10 + 15.5 + 10 + 5) / 4 = 10.125
+        assert!((g.question_avg(0).unwrap() - 4.75).abs() < 1e-9);
+        assert!((g.question_avg(1).unwrap() - 5.375).abs() < 1e-9);
+        assert!((g.total_avg().unwrap() - 10.125).abs() < 1e-9);
+
+        // A blank cell in Q2 on a new row should not drag down Q2's average.
+        g.cells.push(vec!["23BCE99".into(), "1".into(), String::new()]);
+        assert!((g.question_avg(0).unwrap() - 4.0).abs() < 1e-9);
+        assert!((g.question_avg(1).unwrap() - 5.375).abs() < 1e-9);
+    }
+
+    #[test]
+    fn max_marks_blocks_over_max_navigation_and_validate_catches_it() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "Quiz", 2, 2, None, &[Some(10.0), Some(15.0)]).unwrap();
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+
+        // Enter roll "101", move to Q1, type "75" (exceeds max 10).
+        for c in "101".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+
+        assert!(app.grid.as_ref().unwrap().is_over_max(0, 0));
+        assert!(app.grid.as_ref().unwrap().validate().is_err());
+
+        // Trying to Tab off Q1 should be blocked with a status message.
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().col, 1);
+        assert!(app.status.as_ref().unwrap().0.contains("exceeds max"));
+
+        // Fix with Backspace -> "7", Tab succeeds!
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert!(!app.grid.as_ref().unwrap().is_over_max(0, 0));
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().col, 2);
+    }
+
+    #[test]
+    fn setup_imports_txt_roll_list_into_entry_grid() {
+        let dir = std::env::temp_dir();
+        let txt = dir.join(format!("marks_entry_setup_rolls_{}.txt", std::process::id()));
+        std::fs::write(&txt, "24BCE01\n24BCE02\n").unwrap();
+
+        let conn = db::open_in_memory().unwrap();
+        let mut app = App::new(conn);
+        app.setup.fields[0] = "CAT-1".into();
+        app.setup.fields[2] = "3".into();
+        app.setup.fields[3] = "y".into();
+        app.setup.fields[5] = txt.to_str().unwrap().into();
+        app.submit_setup();
+        let _ = std::fs::remove_file(&txt);
+
+        assert_eq!(app.screen, Screen::Entry);
+        // Should open the per-question max marks modal immediately when 'y' was selected in Setup.
+        assert!(matches!(app.modal, Some(Modal::MaxMarks { ref fields, focus: 0, .. }) if fields.len() == 3));
+
+        // Enter Q1=10, Tab -> Q2=15, Tab -> Q3=20, Enter to save.
+        for c in "10".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        for c in "15".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        for c in "20".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert!(app.modal.is_none());
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.cells.len(), 2);
+        assert_eq!(g.cells[0][0], "24BCE01");
+        assert_eq!(g.cells[1][0], "24BCE02");
+        assert_eq!(g.col, 1);
+        assert_eq!(g.max_marks, vec![Some(10.0), Some(15.0), Some(20.0)]);
+        let id = g.id.unwrap();
+        assert_eq!(db::load(&app.conn, id).unwrap().unwrap().0.max_marks, vec![Some(10.0), Some(15.0), Some(20.0)]);
+    }
+
+    #[test]
+    fn ctrl_z_undoes_cell_absent_and_row_edits_and_syncs_db() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "UndoTest", 2, 2, None, &[]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, id, 0, 2, Some(7.0)).unwrap();
+        db::set_roll(&conn, id, 1, "102").unwrap();
+
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+
+        // Move to (0, 1) ("8"), clear with Delete, move away (autosaved ""), then Ctrl+Z restores "8" in grid & DB.
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(db::load(&app.conn, id).unwrap().unwrap().1[0].1[0], None);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][1], "8");
+        assert_eq!((app.grid.as_ref().unwrap().row, app.grid.as_ref().unwrap().col), (0, 1));
+        assert_eq!(db::load(&app.conn, id).unwrap().unwrap().1[0].1[0], Some(8.0));
+
+        // Mark row 0 absent with 'A', then Ctrl+Z restores [8, 7] in grid & DB.
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(app.grid.as_ref().unwrap().is_absent(0));
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert!(!app.grid.as_ref().unwrap().is_absent(0));
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][1], "8");
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][2], "7");
+        let (_, db_rows) = db::load(&app.conn, id).unwrap().unwrap();
+        assert!(!db_rows[0].2);
+        assert_eq!(db_rows[0].1, vec![Some(8.0), Some(7.0)]);
+
+        // Delete row 0 with Ctrl+D, then Ctrl+Z restores it in grid & DB.
+        app.on_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert_eq!(app.grid.as_ref().unwrap().cells.len(), 1);
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(app.grid.as_ref().unwrap().cells.len(), 2);
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][0], "101");
+        assert_eq!(db::load(&app.conn, id).unwrap().unwrap().1[0].0, "101");
+    }
+
+    #[test]
+    fn query_filters_by_search_batch_status_and_range_and_jumps_to_view() {
+        let conn = db::open_in_memory().unwrap();
+        let b1 = db::create_batch(&conn, "CSDS-A", 2, 2, Some(10.0), &[]).unwrap();
+        db::import_students(
+            &conn,
+            b1,
+            &[
+                db::StudentInfo { prn: "231001".into(), name: "Aarav".into(), roll_number: "101".into() },
+                db::StudentInfo { prn: "231002".into(), name: "Diya".into(), roll_number: "102".into() },
+            ],
+        )
+        .unwrap();
+        db::set_mark(&conn, b1, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, b1, 0, 2, Some(6.0)).unwrap(); // 14 (Pass)
+        db::set_mark(&conn, b1, 1, 1, Some(3.0)).unwrap();
+        db::set_mark(&conn, b1, 1, 2, Some(4.0)).unwrap(); // 7 (Below Pass)
+
+        let b2 = db::create_batch(&conn, "ECE-B", 2, 1, Some(10.0), &[]).unwrap();
+        db::set_roll(&conn, b2, 0, "201").unwrap();
+        db::set_absent(&conn, b2, 0, true).unwrap();
+
+        let mut app = App::new(conn);
+        // Open Marks query from Main Menu via 'm'.
+        app.on_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Query);
+        assert_eq!(app.query.filtered.len(), 3);
+
+        // Search by name "diya" -> narrows to row 102.
+        for c in "diya".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert_eq!(app.query.filtered.len(), 1);
+        assert_eq!(app.query.records[app.query.filtered[0]].roll_number, "102");
+
+        // Ctrl+R resets filters.
+        app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        assert_eq!(app.query.filtered.len(), 3);
+
+        // Tab to Batch (1) -> Tab to Status (2), Right -> Passed, Right -> BelowPass.
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)); // Passed
+        assert_eq!(app.query.filtered.len(), 1);
+        assert_eq!(app.query.records[app.query.filtered[0]].roll_number, "101");
+
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)); // BelowPass
+        assert_eq!(app.query.filtered.len(), 1);
+        assert_eq!(app.query.records[app.query.filtered[0]].roll_number, "102");
+
+        // Enter jumps directly to batch b1's View on row 1 ("102").
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.id, Some(b1));
+        assert_eq!(g.cells[g.order[g.row]][0], "102");
+    }
+
+    #[test]
+    fn student_marksheet_opens_from_menu_and_from_view() {
+        let conn = db::open_in_memory().unwrap();
+        let b1 = db::create_batch(&conn, "CSDS-A", 2, 2, Some(10.0), &[Some(10.0), Some(10.0)]).unwrap();
+        db::import_students(
+            &conn,
+            b1,
+            &[
+                db::StudentInfo { prn: "231001".into(), name: "Aarav".into(), roll_number: "101".into() },
+                db::StudentInfo { prn: "231002".into(), name: "Diya".into(), roll_number: "102".into() },
+            ],
+        )
+        .unwrap();
+        db::set_mark(&conn, b1, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, b1, 0, 2, Some(6.0)).unwrap();
+        db::set_mark(&conn, b1, 1, 1, Some(3.0)).unwrap();
+        db::set_mark(&conn, b1, 1, 2, Some(4.0)).unwrap();
+
+        let mut app = App::new(conn);
+        // Open from Main Menu via 's': starts in lookup mode with no other student visible.
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Student);
+        assert!(app.student_view.typing_lookup);
+        assert!(app.student_view.current().is_none());
+
+        for c in "102".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.student_view.typing_lookup);
+        assert_eq!(app.student_view.current().unwrap().name, "Diya");
+        assert_eq!(app.student_view.matches.len(), 1);
+
+        // Esc returns to Main Menu.
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Menu);
+
+        // Open batch view, press Enter on row 0 ("101") -> opens Student Marksheet for Aarav, Right steps to Diya.
+        app.open_view(b1);
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Student);
+        assert_eq!(app.student_view.current().unwrap().name, "Aarav");
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.student_view.current().unwrap().name, "Diya");
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+    }
+
+    #[test]
+    fn co_mapping_and_attainment_exclude_absent_and_persist() {
+        let conn = db::open_in_memory().unwrap();
+        // 4 students, 3 questions (10, 10, 20 max)
+        let id = db::create_batch(&conn, "OS-A", 3, 4, None, &[Some(10.0), Some(10.0), Some(20.0)]).unwrap();
+        // Student 1 (present): Q1=8, Q2=6 (CO1: 14/20 = 70%), Q3=12 (CO2: 12/20 = 60%)
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, id, 0, 2, Some(6.0)).unwrap();
+        db::set_mark(&conn, id, 0, 3, Some(12.0)).unwrap();
+        // Student 2 (present): Q1=4, Q2=4 (CO1: 8/20 = 40%), Q3=8 (CO2: 8/20 = 40%)
+        db::set_roll(&conn, id, 1, "102").unwrap();
+        db::set_mark(&conn, id, 1, 1, Some(4.0)).unwrap();
+        db::set_mark(&conn, id, 1, 2, Some(4.0)).unwrap();
+        db::set_mark(&conn, id, 1, 3, Some(8.0)).unwrap();
+        // Student 3 (absent): must be excluded from denominator!
+        db::set_roll(&conn, id, 2, "103").unwrap();
+        db::set_absent(&conn, id, 2, true).unwrap();
+        // Student 4 (pending/no marks): excluded as pending!
+        db::set_roll(&conn, id, 3, "104").unwrap();
+
+        let mut app = App::new(conn);
+        app.open_view(id);
+        // Open CO modal via 'c', map Q1->1 (->CO1), Q2->1 (->CO1), Q3->2 (->CO2).
+        app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.co_map, vec![Some("CO1".into()), Some("CO1".into()), Some("CO2".into())]);
+
+        // Open Attainment screen via 'a'
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Attainment);
+
+        let rep = app.grid.as_ref().unwrap().co_report();
+        assert_eq!(rep.present, 2);
+        assert_eq!(rep.absent, 1);
+        assert_eq!(rep.pending, 1);
+        assert_eq!(rep.stats.len(), 2);
+        // Default target 50%: 1/2 attained CO1 -> 50% (Level 1), 1/2 attained CO2 -> 50% (Level 1)
+        assert_eq!(rep.stats[0].co, "CO1");
+        assert_eq!(rep.stats[0].max_marks, Some(20.0));
+        assert_eq!(rep.stats[0].attained_count, 1);
+        assert!((rep.stats[0].attainment_pct.unwrap() - 50.0).abs() < 1e-6);
+        assert_eq!(rep.stats[0].level, Some(1));
+
+        // Step target up by +10% (two '+' presses -> 60%): CO1 keeps 70% (>=60%, 1/2), CO2 keeps 60% (>=60%, 1/2)
+        // Step another +5% -> 65%: CO2 drops to 0/2 (0%, Level 0)
+        app.on_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('+'), KeyModifiers::NONE));
+        let rep2 = app.grid.as_ref().unwrap().co_report();
+        assert_eq!(app.grid.as_ref().unwrap().co_target, 65.0);
+        assert_eq!(rep2.stats[0].attained_count, 1);
+        assert_eq!(rep2.stats[1].attained_count, 0);
+        assert_eq!(rep2.stats[1].level, Some(0));
+
+        // Esc returns to View
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+    }
+
+    #[test]
+    fn multi_assessment_scaling_consolidated_and_combined_co_attainment() {
+        let conn = db::open_in_memory().unwrap();
+        // Batch CSDS-A: Mid Sem (2 Qs, 15+15=30 raw, scaled to 20; Q1->CO1, Q2->CO2)
+        let mse = db::create_batch_with_exam(
+            &conn,
+            "CSDS-A",
+            "Mid Sem",
+            2,
+            3,
+            None,
+            &[Some(15.0), Some(15.0)],
+        )
+        .unwrap();
+        db::set_co_map(&conn, mse, &[Some("CO1".into()), Some("CO2".into())]).unwrap();
+        db::set_weight_marks(&conn, mse, Some(20.0)).unwrap();
+        db::import_students(
+            &conn,
+            mse,
+            &[
+                db::StudentInfo { prn: "231001".into(), name: "Aarav".into(), roll_number: "101".into() },
+                db::StudentInfo { prn: "231002".into(), name: "Diya".into(), roll_number: "102".into() },
+                db::StudentInfo { prn: "231003".into(), name: "Rohan".into(), roll_number: "103".into() },
+            ],
+        )
+        .unwrap();
+        // 101: Q1=15, Q2=9 => 24/30 * 20 = 16.0
+        db::set_mark(&conn, mse, 0, 1, Some(15.0)).unwrap();
+        db::set_mark(&conn, mse, 0, 2, Some(9.0)).unwrap();
+        // 102: Q1=6, Q2=9 => 15/30 * 20 = 10.0
+        db::set_mark(&conn, mse, 1, 1, Some(6.0)).unwrap();
+        db::set_mark(&conn, mse, 1, 2, Some(9.0)).unwrap();
+        // 103: Absent in MSE
+        db::set_absent(&conn, mse, 2, true).unwrap();
+
+        let gid = db::load(&conn, mse).unwrap().unwrap().0.group_id;
+
+        // Add Practicals via UI Modal ('n' in Batch Hub): 1 Q out of 20, mapped to CO1
+        let mut app = App::new(conn);
+        app.open_batch(gid);
+        assert_eq!(app.screen, Screen::Batch);
+        app.on_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        for c in "Practicals".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> students
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> weight
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> set max marks per Q?
+        app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // submit -> Entry + MaxMarks modal!
+        assert_eq!(app.screen, Screen::Entry);
+        assert!(matches!(app.modal, Some(Modal::MaxMarks { .. })));
+        for c in "20".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // saves Q1 max = 20
+        assert!(app.modal.is_none());
+
+        let prac_id = app.grid.as_ref().unwrap().id.unwrap();
+        assert_eq!(app.grid.as_ref().unwrap().max_marks, vec![Some(20.0)]);
+        db::set_co_map(&app.conn, prac_id, &[Some("CO1".into())]).unwrap();
+        db::set_mark(&app.conn, prac_id, 0, 1, Some(15.0)).unwrap(); // 101: 15/20 -> CO1 = 10 + 15 = 25 / 30 = 83.3%
+        db::set_mark(&app.conn, prac_id, 1, 1, Some(5.0)).unwrap();  // 102: 5/20  -> CO1 = 4 + 5 = 9 / 30 = 30.0%
+        db::set_absent(&app.conn, prac_id, 2, true).unwrap();        // 103: Absent in both
+
+        // Consolidated check
+        app.open_consolidated(gid);
+        let cs = app.consolidated.as_ref().unwrap();
+        assert_eq!(cs.grand_max(), Some(40.0)); // 20 (scaled MSE) + 20 (Practicals)
+        assert!((cs.rows[0].grand_total - 31.0).abs() < 1e-6); // 16 + 15
+        assert!((cs.rows[1].grand_total - 15.0).abs() < 1e-6); // 10 + 5
+        assert!(cs.rows[2].all_absent);
+
+        // Combined CO attainment check (absent student 103 excluded -> present = 2)
+        app.open_batch_attainment(gid, Screen::Batch);
+        let AttainMode::Combined { report, .. } = &app.attain_mode else {
+            panic!("expected combined attainment mode");
+        };
+        assert_eq!(report.present, 2);
+        assert_eq!(report.absent, 1);
+        assert_eq!(report.stats.len(), 2);
+        // CO1: MSE Q1 scaled (15 * 20/30 = 10) + Practicals Q1 (20) => max = 30
+        assert_eq!(report.stats[0].co, "CO1");
+        assert!((report.stats[0].max_marks.unwrap() - 30.0).abs() < 1e-6);
+        assert_eq!(report.stats[0].attained_count, 1); // 101 passed (>=50%), 102 failed (30%)
+        assert!((report.stats[0].attainment_pct.unwrap() - 50.0).abs() < 1e-6);
+        // CO2: MSE Q2 scaled (15 * 20/30 = 10) => 101 has 6/10 (60%), 102 has 6/10 (60%) -> both attained (100%)
+        assert_eq!(report.stats[1].co, "CO2");
+        assert!((report.stats[1].max_marks.unwrap() - 10.0).abs() < 1e-6);
+        assert_eq!(report.stats[1].attained_count, 2);
+        assert!((report.stats[1].attainment_pct.unwrap() - 100.0).abs() < 1e-6);
+        assert_eq!(report.stats[1].level, Some(3));
+    }
+
+    #[test]
+    fn ack_form_modal_prefills_saves_and_reloads_metadata() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch_with_exam(&conn, "CSDS-A", "End Sem", 2, 1, None, &[]).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+
+        let mut app = App::new(conn);
+        app.open_batch(gid);
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::ExportMenu { items, .. }) if items.len() == 7));
+        // Select option 7: VIT Form FF: 876
+        app.on_key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::AckForm { fields, .. }) if fields[3] == "CSDS-A"));
+
+        for c in "CS".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> course name
+        for c in "DBMS".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> course code
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> year/div/branch
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> faculty
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> viewing slot
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // submit fields -> ID selection modal
+        assert!(matches!(&app.modal, Some(Modal::AckIdChoice { sel: 0, .. })));
+
+        let saved = db::load_ack_meta(&app.conn, gid).unwrap();
+        assert_eq!(saved.department, "CS");
+        assert_eq!(saved.course_name, "DBMS");
+        assert_eq!(saved.year_div_branch, "CSDS-A");
+
+        // Choose "Roll Number only" and export.
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::AckIdChoice { sel: 1, .. })));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let saved = db::load_ack_meta(&app.conn, gid).unwrap();
+        assert!(saved.show_roll);
+        assert!(!saved.show_prn);
+        assert!(app.status.is_some());
+
+        // Clean up generated test artifact files in exports/.
+        let _ = std::fs::remove_dir_all("exports");
+    }
