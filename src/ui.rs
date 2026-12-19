@@ -23,4 +23,5 @@ mod student;
 #[cfg(test)]
 mod tests;
 
+pub use common::init_theme;
 pub use render::draw;

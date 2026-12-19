@@ -34,11 +34,11 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
     let mapped_q = total_qs.saturating_sub(rep.unmapped_questions);
     let summary_block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(GRID_LINE))
+        .border_style(Style::new().fg(pal().grid_line))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
             format!(" 📊 CO Attainment · {title_name} "),
-            Style::new().fg(ACCENT).bold(),
+            Style::new().fg(pal().accent).bold(),
         ));
     let sum_inner = summary_block.inner(summary_area);
     f.render_widget(summary_block, summary_area);
@@ -46,32 +46,32 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
     let [sum_l, sum_r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(34)]).areas(sum_inner);
     let sum_l_lines = vec![
         Line::from(vec![
-            Span::styled("Target   : ", Style::new().fg(MUTED)),
-            Span::styled(format!("≥ {}%", db::fmt(co_target)), Style::new().fg(ACCENT_ALT).bold()),
-            Span::styled("   Present: ", Style::new().fg(MUTED)),
-            Span::styled(rep.present.to_string(), Style::new().fg(PASS_FG).bold()),
-            Span::styled("   Absent (excl.): ", Style::new().fg(MUTED)),
+            Span::styled("Target   : ", Style::new().fg(pal().muted)),
+            Span::styled(format!("≥ {}%", db::fmt(co_target)), Style::new().fg(pal().accent_alt).bold()),
+            Span::styled("   Present: ", Style::new().fg(pal().muted)),
+            Span::styled(rep.present.to_string(), Style::new().fg(pal().pass_fg).bold()),
+            Span::styled("   Absent (excl.): ", Style::new().fg(pal().muted)),
             Span::styled(
                 rep.absent.to_string(),
-                Style::new().fg(if rep.absent > 0 { ABSENT_FG } else { MUTED }).bold(),
+                Style::new().fg(if rep.absent > 0 { pal().absent_fg } else { pal().muted }).bold(),
             ),
-            Span::styled("   Pending: ", Style::new().fg(MUTED)),
-            Span::styled(rep.pending.to_string(), Style::new().fg(MUTED)),
+            Span::styled("   Pending: ", Style::new().fg(pal().muted)),
+            Span::styled(rep.pending.to_string(), Style::new().fg(pal().muted)),
         ]),
         Line::from(vec![
-            Span::styled("Mapped Q : ", Style::new().fg(MUTED)),
-            Span::styled(format!("{mapped_q}/{total_qs}"), Style::new().fg(Color::White).bold()),
-            Span::styled("   Distinct COs: ", Style::new().fg(MUTED)),
-            Span::styled(rep.stats.len().to_string(), Style::new().fg(ACCENT).bold()),
+            Span::styled("Mapped Q : ", Style::new().fg(pal().muted)),
+            Span::styled(format!("{mapped_q}/{total_qs}"), Style::new().fg(pal().fg).bold()),
+            Span::styled("   Distinct COs: ", Style::new().fg(pal().muted)),
+            Span::styled(rep.stats.len().to_string(), Style::new().fg(pal().accent).bold()),
             if rep.stats.iter().any(|s| s.max_marks.is_none()) {
                 let msg = if is_combined {
                     "   ! Set max marks on assessments"
                 } else {
                     "   ! Set max marks (press m)"
                 };
-                Span::styled(msg, Style::new().fg(FAIL_FG).bold())
+                Span::styled(msg, Style::new().fg(pal().fail_fg).bold())
             } else {
-                Span::styled("   (present students only)", Style::new().fg(MUTED))
+                Span::styled("   (present students only)", Style::new().fg(pal().muted))
             },
         ]),
     ];
@@ -85,13 +85,13 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
         .unwrap_or_else(|| "—".into());
     let sum_r_lines = vec![
         Line::from(vec![
-            Span::styled("Avg Attainment : ", Style::new().fg(MUTED)),
-            Span::styled(ov_pct, Style::new().fg(PASS_FG).bold()),
+            Span::styled("Avg Attainment : ", Style::new().fg(pal().muted)),
+            Span::styled(ov_pct, Style::new().fg(pal().pass_fg).bold()),
         ])
         .alignment(Alignment::Right),
         Line::from(vec![
-            Span::styled("Mean Level     : ", Style::new().fg(MUTED)),
-            Span::styled(ov_lvl, Style::new().fg(ACCENT_ALT).bold()),
+            Span::styled("Mean Level     : ", Style::new().fg(pal().muted)),
+            Span::styled(ov_lvl, Style::new().fg(pal().accent_alt).bold()),
         ])
         .alignment(Alignment::Right),
     ];
@@ -100,9 +100,9 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
 
     let table_block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(ACCENT))
+        .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
-        .title(Span::styled(" 🎯 Course Outcome Breakdown ", Style::new().fg(ACCENT).bold()));
+        .title(Span::styled(" 🎯 Course Outcome Breakdown ", Style::new().fg(pal().accent).bold()));
 
     if rep.stats.is_empty() {
         let empty_msg = if is_combined {
@@ -112,14 +112,14 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
         };
         f.render_widget(
             Paragraph::new(empty_msg)
-                .style(Style::new().fg(MUTED))
+                .style(Style::new().fg(pal().muted))
                 .alignment(Alignment::Center)
                 .wrap(Wrap { trim: true })
                 .block(table_block),
             table_area,
         );
     } else {
-        let vsep = || Cell::from(" │ ").style(Style::new().fg(GRID_LINE));
+        let vsep = || Cell::from(" │ ").style(Style::new().fg(pal().grid_line));
         let right = |s: String, style: Style| Cell::new(Line::from(s).right_aligned()).style(style);
 
         let header = Row::new([
@@ -139,7 +139,7 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
             vsep(),
             Cell::from("Level"),
         ])
-        .style(Style::new().fg(ACCENT).bg(HDR_BG).bold())
+        .style(Style::new().fg(pal().accent).bg(pal().hdr_bg).bold())
         .bottom_margin(1);
 
         let sel = app.attain_sel.min(rep.stats.len().saturating_sub(1));
@@ -150,8 +150,8 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
             .map(|(i, s)| {
                 let qs = s.question_labels.join(", ");
                 let (max_str, max_style) = match s.max_marks {
-                    Some(m) => (db::fmt((m * 100.0).round() / 100.0), Style::new().fg(Color::White)),
-                    None => ("missing".into(), Style::new().fg(FAIL_FG).bold()),
+                    Some(m) => (db::fmt((m * 100.0).round() / 100.0), Style::new().fg(pal().fg)),
+                    None => ("missing".into(), Style::new().fg(pal().fail_fg).bold()),
                 };
                 let avg_str = match (s.avg_marks, s.avg_pct) {
                     (Some(a), Some(p)) => format!("{a:.1} ({p:.1}%)"),
@@ -164,39 +164,37 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
                     "—".into()
                 };
                 let (att_pct_str, att_pct_style) = match s.attainment_pct {
-                    Some(p) if p + 1e-9 >= co_target => (format!("{p:.1}%"), Style::new().fg(PASS_FG).bold()),
-                    Some(p) => (format!("{p:.1}%"), Style::new().fg(FAIL_FG).bold()),
-                    None => ("—".into(), Style::new().fg(MUTED)),
+                    Some(p) if p + 1e-9 >= co_target => (format!("{p:.1}%"), Style::new().fg(pal().pass_fg).bold()),
+                    Some(p) => (format!("{p:.1}%"), Style::new().fg(pal().fail_fg).bold()),
+                    None => ("—".into(), Style::new().fg(pal().muted)),
                 };
                 let (lvl_str, lvl_style) = match s.level {
-                    Some(3) => ("Level 3", Style::new().fg(PASS_FG).bold()),
-                    Some(2) => ("Level 2", Style::new().fg(ACCENT).bold()),
-                    Some(1) => ("Level 1", Style::new().fg(ACCENT_ALT).bold()),
-                    Some(_) => ("Level 0", Style::new().fg(FAIL_FG).bold()),
-                    None => ("—", Style::new().fg(MUTED)),
+                    Some(3) => ("Level 3", Style::new().fg(pal().pass_fg).bold()),
+                    Some(2) => ("Level 2", Style::new().fg(pal().accent).bold()),
+                    Some(1) => ("Level 1", Style::new().fg(pal().accent_alt).bold()),
+                    Some(_) => ("Level 0", Style::new().fg(pal().fail_fg).bold()),
+                    None => ("—", Style::new().fg(pal().muted)),
                 };
 
                 let row = Row::new([
-                    Cell::from(s.co.clone()).style(Style::new().fg(ACCENT).bold()),
+                    Cell::from(s.co.clone()).style(Style::new().fg(pal().accent).bold()),
                     vsep(),
-                    Cell::from(qs).style(Style::new().fg(Color::White)),
+                    Cell::from(qs).style(Style::new().fg(pal().fg)),
                     vsep(),
                     right(max_str, max_style),
                     vsep(),
-                    right(s.present.to_string(), Style::new().fg(Color::White)),
+                    right(s.present.to_string(), Style::new().fg(pal().fg)),
                     vsep(),
-                    right(avg_str, Style::new().fg(ACCENT_ALT)),
+                    right(avg_str, Style::new().fg(pal().accent_alt)),
                     vsep(),
-                    right(att_cnt_str, Style::new().fg(Color::White)),
+                    right(att_cnt_str, Style::new().fg(pal().fg)),
                     vsep(),
                     right(att_pct_str, att_pct_style),
                     vsep(),
                     Cell::from(lvl_str).style(lvl_style),
                 ]);
                 if i == sel {
-                    row.style(Style::new().bg(SEL_ROW_BG))
-                } else if i % 2 == 1 {
-                    row.style(Style::new().bg(ZEBRA_BG))
+                    row.style(Style::new().bg(pal().sel_row_bg))
                 } else {
                     row
                 }
@@ -227,15 +225,15 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
     }
 
     let rubric = Line::from(vec![
-        Span::styled("Levels: ", Style::new().fg(MUTED)),
-        Span::styled("L3 ≥ 70%", Style::new().fg(PASS_FG)),
-        Span::styled("  ·  ", Style::new().fg(MUTED)),
-        Span::styled("L2 ≥ 60%", Style::new().fg(ACCENT)),
-        Span::styled("  ·  ", Style::new().fg(MUTED)),
-        Span::styled("L1 ≥ 50%", Style::new().fg(ACCENT_ALT)),
-        Span::styled("  ·  ", Style::new().fg(MUTED)),
-        Span::styled("L0 < 50%", Style::new().fg(FAIL_FG)),
-        Span::styled("  ·  Absent excluded from attainment denominator", Style::new().fg(MUTED)),
+        Span::styled("Levels: ", Style::new().fg(pal().muted)),
+        Span::styled("L3 ≥ 70%", Style::new().fg(pal().pass_fg)),
+        Span::styled("  ·  ", Style::new().fg(pal().muted)),
+        Span::styled("L2 ≥ 60%", Style::new().fg(pal().accent)),
+        Span::styled("  ·  ", Style::new().fg(pal().muted)),
+        Span::styled("L1 ≥ 50%", Style::new().fg(pal().accent_alt)),
+        Span::styled("  ·  ", Style::new().fg(pal().muted)),
+        Span::styled("L0 < 50%", Style::new().fg(pal().fail_fg)),
+        Span::styled("  ·  Absent excluded from attainment denominator", Style::new().fg(pal().muted)),
     ]);
     f.render_widget(Paragraph::new(rubric), rubric_area);
 }

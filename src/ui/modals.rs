@@ -13,31 +13,31 @@ pub(super) fn draw_input_modal(
     f.render_widget(Clear, area);
     let second = match err {
         Some(msg) => Line::from(vec![
-            Span::styled(" ⚠ ", Style::new().fg(FAIL_FG).bold()),
-            Span::styled(msg, Style::new().fg(FAIL_FG)),
+            Span::styled(" ⚠ ", Style::new().fg(pal().fail_fg).bold()),
+            Span::styled(msg, Style::new().fg(pal().fail_fg)),
         ]),
         None => Line::from(vec![
-            Span::styled(" ℹ ", Style::new().fg(ACCENT).bold()),
-            Span::styled(hint, Style::new().fg(MUTED)),
+            Span::styled(" ℹ ", Style::new().fg(pal().accent).bold()),
+            Span::styled(hint, Style::new().fg(pal().muted)),
         ]),
     };
     f.render_widget(
         Paragraph::new(vec![
             Line::raw(prompt),
             Line::from(vec![
-                Span::styled("  > ", Style::new().fg(ACCENT).bold()),
-                Span::styled(format!("{buf}▏"), Style::new().fg(ACCENT_ALT).bold()),
+                Span::styled("  > ", Style::new().fg(pal().accent).bold()),
+                Span::styled(format!("{buf}▏"), Style::new().fg(pal().accent_alt).bold()),
             ]),
             Line::raw(""),
             second,
-            Line::styled(keys_hint, Style::new().fg(MUTED)),
+            Line::styled(keys_hint, Style::new().fg(pal().muted)),
         ])
         .wrap(Wrap { trim: true })
         .block(
             Block::bordered()
                 .title(title)
                 .border_type(BorderType::Rounded)
-                .border_style(Style::new().fg(ACCENT))
+                .border_style(Style::new().fg(pal().accent))
                 .padding(Padding::horizontal(1)),
         ),
         area,
@@ -67,41 +67,41 @@ pub(super) fn draw_per_q_modal(
         let arrow_r = if q + 1 == end && end < fields.len() { "▼" } else { " " };
         if selected {
             lines.push(Line::from(vec![
-                Span::styled(format!("{arrow_l} ▶ {q_label} : "), Style::new().fg(ACCENT_ALT).bold()),
-                Span::styled(format!("{val}▏"), Style::new().fg(Color::Black).bg(ACCENT_ALT).bold()),
-                Span::styled(format!("  {arrow_r}"), Style::new().fg(MUTED)),
+                Span::styled(format!("{arrow_l} ▶ {q_label} : "), Style::new().fg(pal().accent_alt).bold()),
+                Span::styled(format!("{val}▏"), Style::new().fg(on(pal().accent_alt)).bg(pal().accent_alt).bold()),
+                Span::styled(format!("  {arrow_r}"), Style::new().fg(pal().muted)),
             ]));
         } else {
             let display = if val.is_empty() { "—".to_string() } else { val.clone() };
-            let val_style = if val.is_empty() { Style::new().fg(MUTED) } else { Style::new().fg(Color::White) };
+            let val_style = if val.is_empty() { Style::new().fg(pal().muted) } else { Style::new().fg(pal().fg) };
             lines.push(Line::from(vec![
-                Span::styled(format!("{arrow_l}   {q_label} : "), Style::new().fg(ACCENT)),
+                Span::styled(format!("{arrow_l}   {q_label} : "), Style::new().fg(pal().accent)),
                 Span::styled(display, val_style),
-                Span::styled(format!("  {arrow_r}"), Style::new().fg(MUTED)),
+                Span::styled(format!("  {arrow_r}"), Style::new().fg(pal().muted)),
             ]));
         }
     }
     lines.push(Line::raw(""));
     lines.push(match error {
         Some(msg) => Line::from(vec![
-            Span::styled(" ⚠ ", Style::new().fg(FAIL_FG).bold()),
-            Span::styled(msg, Style::new().fg(FAIL_FG)),
+            Span::styled(" ⚠ ", Style::new().fg(pal().fail_fg).bold()),
+            Span::styled(msg, Style::new().fg(pal().fail_fg)),
         ]),
         None => Line::from(vec![
-            Span::styled(" ℹ ", Style::new().fg(ACCENT).bold()),
-            Span::styled(hint, Style::new().fg(MUTED)),
+            Span::styled(" ℹ ", Style::new().fg(pal().accent).bold()),
+            Span::styled(hint, Style::new().fg(pal().muted)),
         ]),
     });
     lines.push(Line::styled(
         "↑↓/Tab next Q   Ctrl+A copy to all   Enter save   Esc cancel",
-        Style::new().fg(MUTED),
+        Style::new().fg(pal().muted),
     ));
     f.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
-                .title(Span::styled(title.to_string(), Style::new().fg(ACCENT).bold()))
+                .title(Span::styled(title.to_string(), Style::new().fg(pal().accent).bold()))
                 .border_type(BorderType::Rounded)
-                .border_style(Style::new().fg(ACCENT))
+                .border_style(Style::new().fg(pal().accent))
                 .padding(Padding::horizontal(1)),
         ),
         area,

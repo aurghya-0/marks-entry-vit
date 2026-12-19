@@ -101,7 +101,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     let footer_help = help_lines(help_items, f.area().width.saturating_sub(1) as usize, 2);
     let status_line = app.status.as_ref().map(|(msg, ok)| {
-        Line::styled(msg.clone(), Style::new().fg(if *ok { PASS_FG } else { FAIL_FG }))
+        Line::styled(msg.clone(), Style::new().fg(if *ok { pal().pass_fg } else { pal().fail_fg }))
     });
     let footer_h = (footer_help.len() + usize::from(status_line.is_some())).clamp(2, 3) as u16;
     let [head, body, foot] =
@@ -122,12 +122,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     let top_bar = Paragraph::new(vec![
         Line::from(vec![
-            Span::styled(" 📝 Marks Entry ", Style::new().fg(Color::Black).bg(ACCENT).bold()),
-            Span::styled(" › ", Style::new().fg(MUTED)),
-            Span::styled(subtitle, Style::new().fg(Color::White).bold()),
+            Span::styled(" 📝 Marks Entry ", Style::new().fg(on(pal().accent)).bg(pal().accent).bold()),
+            Span::styled(" › ", Style::new().fg(pal().muted)),
+            Span::styled(subtitle, Style::new().fg(pal().fg).bold()),
         ])
-        .style(Style::new().bg(HDR_BG)),
-        Line::styled("─".repeat(head.width as usize), Style::new().fg(GRID_LINE)),
+        .style(Style::new().bg(pal().hdr_bg)),
+        Line::styled("─".repeat(head.width as usize), Style::new().fg(pal().grid_line)),
     ]);
     f.render_widget(top_bar, head);
 
@@ -167,14 +167,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     Paragraph::new(vec![
                         Line::raw(t.as_str()),
                         Line::raw(""),
-                        Line::styled("Press any key", Style::new().fg(MUTED)),
+                        Line::styled("Press any key", Style::new().fg(pal().muted)),
                     ])
                     .wrap(Wrap { trim: true })
                     .block(
                         Block::bordered()
                             .title(" ❗ Problem ")
                             .border_type(BorderType::Rounded)
-                            .border_style(Style::new().fg(FAIL_FG)),
+                            .border_style(Style::new().fg(pal().fail_fg)),
                     ),
                     area,
                 );
@@ -186,14 +186,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     Paragraph::new(vec![
                         Line::raw(t.as_str()),
                         Line::raw(""),
-                        Line::styled("y / Enter = yes    n / Esc = no", Style::new().fg(MUTED)),
+                        Line::styled("y / Enter = yes    n / Esc = no", Style::new().fg(pal().muted)),
                     ])
                     .wrap(Wrap { trim: true })
                     .block(
                         Block::bordered()
                             .title(" ❓ Confirm ")
                             .border_type(BorderType::Rounded)
-                            .border_style(Style::new().fg(ACCENT_ALT)),
+                            .border_style(Style::new().fg(pal().accent_alt)),
                     ),
                     area,
                 );
@@ -208,36 +208,36 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                         Span::raw(" "),
                         Span::styled(
                             format!("[{}]", i + 1),
-                            if selected { Style::new().fg(Color::Black).bold() } else { Style::new().fg(ACCENT_ALT).bold() },
+                            if selected { Style::new().fg(on(pal().accent)).bold() } else { Style::new().fg(pal().accent_alt).bold() },
                         ),
                         Span::raw("  "),
                         Span::styled(
                             format!("{:<30}", it.label),
-                            if selected { Style::new().fg(Color::Black).bold() } else { Style::new().fg(Color::White).bold() },
+                            if selected { Style::new().fg(on(pal().accent)).bold() } else { Style::new().fg(pal().fg).bold() },
                         ),
                         Span::styled(
                             it.desc,
-                            if selected { Style::new().fg(Color::Black) } else { Style::new().fg(MUTED) },
+                            if selected { Style::new().fg(on(pal().accent)) } else { Style::new().fg(pal().muted) },
                         ),
                     ]))
                 });
                 let outer = Block::bordered()
                     .title(format!(" 📤 {} ", title.trim()))
                     .border_type(BorderType::Rounded)
-                    .border_style(Style::new().fg(ACCENT))
+                    .border_style(Style::new().fg(pal().accent))
                     .padding(Padding::horizontal(1));
                 let inner = outer.inner(area);
                 f.render_widget(outer, area);
                 let [list_rect, hint_rect] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
                 let list = List::new(list_items)
                     .highlight_symbol("▶ ")
-                    .highlight_style(Style::new().fg(Color::Black).bg(ACCENT));
+                    .highlight_style(Style::new().fg(on(pal().accent)).bg(pal().accent));
                 let mut st = ListState::default().with_selected(Some(*sel));
                 f.render_stateful_widget(list, list_rect, &mut st);
                 f.render_widget(
                     Paragraph::new(Line::styled(
                         "↑↓/1-9 select   Enter export   Esc cancel",
-                        Style::new().fg(MUTED),
+                        Style::new().fg(pal().muted),
                     )),
                     hint_rect,
                 );
@@ -322,7 +322,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 let outer = Block::bordered()
                     .title(" ➕ Add Assessment to Batch ")
                     .border_type(BorderType::Rounded)
-                    .border_style(Style::new().fg(ACCENT));
+                    .border_style(Style::new().fg(pal().accent));
                 let inner = outer.inner(area);
                 f.render_widget(outer, area);
                 let [r0, r1, r2, r3, err_rect] = Layout::vertical([
@@ -344,7 +344,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 ];
                 for (i, (rect, label)) in slots.into_iter().enumerate() {
                     let focused = *focus == i;
-                    let style = if focused { Style::new().fg(ACCENT_ALT) } else { Style::new().fg(MUTED) };
+                    let style = if focused { Style::new().fg(pal().accent_alt) } else { Style::new().fg(pal().muted) };
                     let text = if i == 4 {
                         if fields[4] == "y" {
                             "✅ Yes (set Q1..Qn next)"
@@ -366,10 +366,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     }
                 }
                 let footer_line = match error {
-                    Some(msg) => Line::styled(msg.as_str(), Style::new().fg(FAIL_FG)),
+                    Some(msg) => Line::styled(msg.as_str(), Style::new().fg(pal().fail_fg)),
                     None => Line::styled(
                         "Tab/↑↓ field   Enter next/create (inherits batch rolls)   Esc cancel",
-                        Style::new().fg(MUTED),
+                        Style::new().fg(pal().muted),
                     ),
                 };
                 f.render_widget(Paragraph::new(footer_line).wrap(Wrap { trim: true }), err_rect);
@@ -380,7 +380,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 let outer = Block::bordered()
                     .title(format!(" 📄 Export FF: 876 Form · {batch_name} "))
                     .border_type(BorderType::Rounded)
-                    .border_style(Style::new().fg(ACCENT));
+                    .border_style(Style::new().fg(pal().accent));
                 let inner = outer.inner(area);
                 f.render_widget(outer, area);
                 let [r0, r1, r2, r3, r4, r5, err_rect] = Layout::vertical([
@@ -403,7 +403,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 ];
                 for (i, (rect, label)) in slots.into_iter().enumerate() {
                     let focused = *focus == i;
-                    let style = if focused { Style::new().fg(ACCENT_ALT) } else { Style::new().fg(MUTED) };
+                    let style = if focused { Style::new().fg(pal().accent_alt) } else { Style::new().fg(pal().muted) };
                     f.render_widget(
                         Paragraph::new(fields[i].as_str()).block(
                             Block::bordered().border_style(style).title(format!(" {label} ")),
@@ -416,10 +416,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     }
                 }
                 let footer_line = match error {
-                    Some(msg) => Line::styled(msg.as_str(), Style::new().fg(FAIL_FG)),
+                    Some(msg) => Line::styled(msg.as_str(), Style::new().fg(pal().fail_fg)),
                     None => Line::styled(
                         "Tab/↑↓ field   Enter next / choose student IDs   Esc cancel",
-                        Style::new().fg(MUTED),
+                        Style::new().fg(pal().muted),
                     ),
                 };
                 f.render_widget(Paragraph::new(footer_line).wrap(Wrap { trim: true }), err_rect);
@@ -436,7 +436,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 let outer = Block::bordered()
                     .title(format!(" 🪪 FF: 876 Student Identifiers · {batch_name} "))
                     .border_type(BorderType::Rounded)
-                    .border_style(Style::new().fg(ACCENT))
+                    .border_style(Style::new().fg(pal().accent))
                     .padding(Padding::horizontal(1));
                 let inner = outer.inner(area);
                 f.render_widget(outer, area);
@@ -448,7 +448,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 .areas(inner);
                 f.render_widget(
                     Paragraph::new("Which student identifier(s) should appear in the document?")
-                        .style(Style::new().fg(MUTED)),
+                        .style(Style::new().fg(pal().muted)),
                     prompt_rect,
                 );
                 let items = options.iter().enumerate().map(|(i, (label, desc))| {
@@ -458,39 +458,39 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                         Span::styled(
                             format!("[{}]", i + 1),
                             if selected {
-                                Style::new().fg(Color::Black).bold()
+                                Style::new().fg(on(pal().accent)).bold()
                             } else {
-                                Style::new().fg(ACCENT_ALT).bold()
+                                Style::new().fg(pal().accent_alt).bold()
                             },
                         ),
                         Span::raw("  "),
                         Span::styled(
                             format!("{:<20}", label),
                             if selected {
-                                Style::new().fg(Color::Black).bold()
+                                Style::new().fg(on(pal().accent)).bold()
                             } else {
-                                Style::new().fg(Color::White).bold()
+                                Style::new().fg(pal().fg).bold()
                             },
                         ),
                         Span::styled(
                             *desc,
                             if selected {
-                                Style::new().fg(Color::Black)
+                                Style::new().fg(on(pal().accent))
                             } else {
-                                Style::new().fg(MUTED)
+                                Style::new().fg(pal().muted)
                             },
                         ),
                     ]))
                 });
                 let list = List::new(items)
                     .highlight_symbol("▶ ")
-                    .highlight_style(Style::new().fg(Color::Black).bg(ACCENT));
+                    .highlight_style(Style::new().fg(on(pal().accent)).bg(pal().accent));
                 let mut st = ListState::default().with_selected(Some(*sel));
                 f.render_stateful_widget(list, list_rect, &mut st);
                 f.render_widget(
                     Paragraph::new(Line::styled(
                         "↑↓ select   Space customise   Enter export   Esc cancel",
-                        Style::new().fg(MUTED),
+                        Style::new().fg(pal().muted),
                     )),
                     hint_rect,
                 );
@@ -501,7 +501,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 let outer = Block::bordered()
                     .title(format!(" 📄 FF: 876 Student Identifiers · {batch_name} "))
                     .border_type(BorderType::Rounded)
-                    .border_style(Style::new().fg(ACCENT))
+                    .border_style(Style::new().fg(pal().accent))
                     .padding(Padding::horizontal(1));
                 let inner = outer.inner(area);
                 f.render_widget(outer, area);
@@ -518,9 +518,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     let selected = index == *focus;
                     let marker = if checked { "☑" } else { "☐" };
                     let style = if selected {
-                        Style::new().fg(Color::Black).bg(ACCENT_ALT).bold()
+                        Style::new().fg(on(pal().accent_alt)).bg(pal().accent_alt).bold()
                     } else {
-                        Style::new().fg(Color::White)
+                        Style::new().fg(pal().fg)
                     };
                     lines.push(Line::from(vec![
                         Span::styled(if selected { " ▶ " } else { "   " }, style),
@@ -530,11 +530,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 }
                 lines.push(Line::styled(
                     "Neither selected: export names and signatures only.",
-                    Style::new().fg(MUTED),
+                    Style::new().fg(pal().muted),
                 ));
                 lines.push(Line::styled(
                     "Space/r/p toggle   ↑↓ select   Enter export   Esc cancel",
-                    Style::new().fg(MUTED),
+                    Style::new().fg(pal().muted),
                 ));
                 f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
             }

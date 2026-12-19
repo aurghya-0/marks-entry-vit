@@ -7,6 +7,8 @@ Run tests: `cargo test`.
 
 Full-screen terminal UI (ratatui). Run it from any folder; it creates `marks.db` and exports via a unified export menu (`x`, or `Ctrl+X` in Marks Query) offering CSV, PDF reports via Typst (keeps `.typ` only if `typst` is not installed on your `PATH`), and the VIT **FF: 876** acknowledgement form.
 
+The color palette adapts to your terminal theme (light or dark, detected from the terminal background, with `COLORFGBG` as a hint). Override the detection with `MARKS_THEME=light` or `MARKS_THEME=dark`.
+
 ## Project Structure
 
 ```text

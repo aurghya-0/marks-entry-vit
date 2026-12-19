@@ -4,7 +4,7 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
     let count = app.batches.len();
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(ACCENT))
+        .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
         .title(if count == 0 {
             " 📚 Saved Batches ".to_string()
@@ -15,7 +15,7 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
         f.render_widget(
             Paragraph::new("No batches saved yet.\nPress Esc to go back, then choose \"New entry\" (n).")
                 .alignment(Alignment::Center)
-                .style(Style::new().fg(MUTED))
+                .style(Style::new().fg(pal().muted))
                 .block(block),
             area,
         );
@@ -24,7 +24,7 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
 
     let show_id = area.width >= 64;
     let show_created = area.width >= 90;
-    let sep = || Cell::from(" │ ").style(Style::new().fg(GRID_LINE));
+    let sep = || Cell::from(" │ ").style(Style::new().fg(pal().grid_line));
 
     let mut header_cells = Vec::new();
     let mut widths = Vec::new();
@@ -47,14 +47,14 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
     header_cells.extend([sep(), Cell::from("Status")]);
     widths.extend([Constraint::Length(3), Constraint::Length(12)]);
     let header = Row::new(header_cells)
-        .style(Style::new().fg(ACCENT).bg(HDR_BG).bold())
+        .style(Style::new().fg(pal().accent).bg(pal().hdr_bg).bold())
         .bottom_margin(1);
 
     let rows = app.batches.iter().map(|b| {
         let status_cell = if b.missing == 0 {
-            Cell::from("✓ complete").style(Style::new().fg(PASS_FG))
+            Cell::from("✓ complete").style(Style::new().fg(pal().pass_fg))
         } else {
-            Cell::from(format!("• {} empty", b.missing)).style(Style::new().fg(ACCENT_ALT))
+            Cell::from(format!("• {} empty", b.missing)).style(Style::new().fg(pal().accent_alt))
         };
         let mut cells = Vec::new();
         if show_id {
@@ -80,7 +80,7 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
     let table = Table::new(rows, widths)
         .column_spacing(0)
         .header(header)
-        .row_highlight_style(Style::new().fg(Color::Black).bg(ACCENT).bold())
+        .row_highlight_style(Style::new().fg(on(pal().accent)).bg(pal().accent).bold())
         .highlight_symbol("▶ ")
         .block(block);
     f.render_stateful_widget(table, area, &mut app.list_state);

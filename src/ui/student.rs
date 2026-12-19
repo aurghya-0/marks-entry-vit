@@ -10,12 +10,12 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
             .areas(centered(area, card_w, area.height));
         let lookup_block = Block::bordered()
             .border_type(BorderType::Rounded)
-            .border_style(Style::new().fg(ACCENT_ALT))
+            .border_style(Style::new().fg(pal().accent_alt))
             .padding(Padding::horizontal(1))
-            .title(Span::styled(" 🔍 Find Student ", Style::new().fg(ACCENT_ALT).bold()));
+            .title(Span::styled(" 🔍 Find Student ", Style::new().fg(pal().accent_alt).bold()));
         let line = Line::from(vec![
-            Span::styled("Roll / PRN / Name: ", Style::new().fg(MUTED)),
-            Span::styled(format!("{}▏", sv.lookup), Style::new().fg(ACCENT_ALT).bold()),
+            Span::styled("Roll / PRN / Name: ", Style::new().fg(pal().muted)),
+            Span::styled(format!("{}▏", sv.lookup), Style::new().fg(pal().accent_alt).bold()),
         ]);
         f.render_widget(Paragraph::new(line).block(lookup_block), lookup_rect);
         rest
@@ -26,7 +26,7 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
     let Some(rec) = sv.current() else {
         let empty_block = Block::bordered()
             .border_type(BorderType::Rounded)
-            .border_style(Style::new().fg(GRID_LINE))
+            .border_style(Style::new().fg(pal().grid_line))
             .padding(Padding::horizontal(1))
             .title(" 🎓 Student Marksheet ");
         let msg = if sv.records.is_empty() {
@@ -36,7 +36,7 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
         };
         f.render_widget(
             Paragraph::new(msg)
-                .style(Style::new().fg(MUTED))
+                .style(Style::new().fg(pal().muted))
                 .alignment(Alignment::Center)
                 .wrap(Wrap { trim: true })
                 .block(empty_block),
@@ -58,7 +58,7 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
     let card_title = format!(" 🎓 Student Marksheet · {}{exam_tag}{pos_label}", rec.batch_name);
     let card_block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(ACCENT))
+        .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
         .title(card_title);
 
@@ -83,15 +83,15 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
     .areas(inner);
 
     let (status_txt, status_style) = if rec.absent {
-        (" 🚫 ABSENT ", Style::new().fg(Color::Black).bg(ABSENT_FG).bold())
+        (" 🚫 ABSENT ", Style::new().fg(on(pal().absent_fg)).bg(pal().absent_fg).bold())
     } else if rec.is_below_pass() {
-        (" ❌ BELOW PASS ", Style::new().fg(Color::White).bg(FAIL_FG).bold())
+        (" ❌ BELOW PASS ", Style::new().fg(on(pal().fail_fg)).bg(pal().fail_fg).bold())
     } else if rec.is_passed() {
-        (" ✅ PASS ", Style::new().fg(Color::Black).bg(PASS_FG).bold())
+        (" ✅ PASS ", Style::new().fg(on(pal().pass_fg)).bg(pal().pass_fg).bold())
     } else if rec.has_marks {
-        (" 📝 MARKED ", Style::new().fg(Color::Black).bg(ACCENT).bold())
+        (" 📝 MARKED ", Style::new().fg(on(pal().accent)).bg(pal().accent).bold())
     } else {
-        (" ⏳ PENDING ", Style::new().fg(Color::White).bg(MUTED).bold())
+        (" ⏳ PENDING ", Style::new().fg(on(pal().muted)).bg(pal().muted).bold())
     };
 
     let mut info_lines = Vec::new();
@@ -100,35 +100,35 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
         let name_disp = if rec.name.is_empty() { "—" } else { rec.name.as_str() };
         let prn_disp = if rec.prn.is_empty() { "—" } else { rec.prn.as_str() };
         info_lines.push(Line::from(vec![
-            Span::styled("Name        : ", Style::new().fg(MUTED)),
-            Span::styled(fit_text(name_disp, 32), Style::new().fg(Color::White).bold()),
+            Span::styled("Name        : ", Style::new().fg(pal().muted)),
+            Span::styled(fit_text(name_disp, 32), Style::new().fg(pal().fg).bold()),
             Span::raw("   "),
             Span::styled(status_txt, status_style),
         ]));
         info_lines.push(Line::from(vec![
-            Span::styled("PRN         : ", Style::new().fg(MUTED)),
-            Span::styled(fit_text(prn_disp, 36), Style::new().fg(ACCENT).bold()),
+            Span::styled("PRN         : ", Style::new().fg(pal().muted)),
+            Span::styled(fit_text(prn_disp, 36), Style::new().fg(pal().accent).bold()),
         ]));
         info_lines.push(Line::from(vec![
-            Span::styled("Roll Number : ", Style::new().fg(MUTED)),
-            Span::styled(fit_text(roll_disp, 36), Style::new().fg(Color::White).bold()),
+            Span::styled("Roll Number : ", Style::new().fg(pal().muted)),
+            Span::styled(fit_text(roll_disp, 36), Style::new().fg(pal().fg).bold()),
         ]));
     } else {
         info_lines.push(Line::from(vec![
-            Span::styled("Roll Number : ", Style::new().fg(MUTED)),
-            Span::styled(fit_text(roll_disp, 36), Style::new().fg(Color::White).bold()),
+            Span::styled("Roll Number : ", Style::new().fg(pal().muted)),
+            Span::styled(fit_text(roll_disp, 36), Style::new().fg(pal().fg).bold()),
             Span::raw("   "),
             Span::styled(status_txt, status_style),
         ]));
         info_lines.push(Line::from(vec![
-            Span::styled("Batch       : ", Style::new().fg(MUTED)),
-            Span::styled(rec.batch_name.as_str(), Style::new().fg(ACCENT)),
+            Span::styled("Batch       : ", Style::new().fg(pal().muted)),
+            Span::styled(rec.batch_name.as_str(), Style::new().fg(pal().accent)),
         ]));
     }
     f.render_widget(Paragraph::new(info_lines), info_area);
 
     f.render_widget(
-        Paragraph::new(Line::styled("─".repeat(inner.width as usize), Style::new().fg(GRID_LINE))),
+        Paragraph::new(Line::styled("─".repeat(inner.width as usize), Style::new().fg(pal().grid_line))),
         sep_area,
     );
 
@@ -142,14 +142,14 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
     let end = (start + vis_q).min(nq);
 
     let right = |s: String, style: Style| Cell::new(Line::from(s).right_aligned()).style(style);
-    let vsep = || Cell::from(" │ ").style(Style::new().fg(GRID_LINE));
+    let vsep = || Cell::from(" │ ").style(Style::new().fg(pal().grid_line));
     let mut q_hdr = vec![Cell::from("Question"), vsep(), right("Marks".into(), Style::default())];
     let has_max = rec.max_marks.iter().any(|m| m.is_some());
     if has_max {
         q_hdr.push(vsep());
         q_hdr.push(right("Max".into(), Style::default()));
     }
-    let q_header = Row::new(q_hdr).style(Style::new().fg(ACCENT).bg(HDR_BG).bold()).bottom_margin(1);
+    let q_header = Row::new(q_hdr).style(Style::new().fg(pal().accent).bg(pal().hdr_bg).bold()).bottom_margin(1);
 
     let q_rows: Vec<Row> = (start..end)
         .map(|qi| {
@@ -164,28 +164,23 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
             }
             let max_opt = rec.max_marks.get(qi).copied().flatten();
             let (m_str, m_style) = if rec.absent {
-                ("A".into(), Style::new().fg(ABSENT_FG).bold())
+                ("A".into(), Style::new().fg(pal().absent_fg).bold())
             } else if let Some(v) = rec.marks.get(qi).copied().flatten() {
                 let over = max_opt.is_some_and(|mx| v > mx);
                 (
                     db::fmt(v),
-                    if over { Style::new().fg(FAIL_FG).bold() } else { Style::new().fg(Color::White).bold() },
+                    if over { Style::new().fg(pal().fail_fg).bold() } else { Style::new().fg(pal().fg).bold() },
                 )
             } else {
-                ("—".into(), Style::new().fg(MUTED))
+                ("—".into(), Style::new().fg(pal().muted))
             };
-            let mut cells = vec![Cell::from(label).style(Style::new().fg(ACCENT)), vsep(), right(m_str, m_style)];
+            let mut cells = vec![Cell::from(label).style(Style::new().fg(pal().accent)), vsep(), right(m_str, m_style)];
             if has_max {
                 let mx_str = max_opt.map(|m| format!("/ {}", db::fmt(m))).unwrap_or_else(|| "—".into());
                 cells.push(vsep());
-                cells.push(right(mx_str, Style::new().fg(MUTED)));
+                cells.push(right(mx_str, Style::new().fg(pal().muted)));
             }
-            let row = Row::new(cells);
-            if (qi - start) % 2 == 1 {
-                row.style(Style::new().bg(ZEBRA_BG))
-            } else {
-                row
-            }
+            Row::new(cells)
         })
         .collect();
 
@@ -204,9 +199,9 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
         None
     };
     let (tot_val, tot_style) = if rec.absent {
-        ("Absent".into(), Style::new().fg(ABSENT_FG).bold())
+        ("Absent".into(), Style::new().fg(pal().absent_fg).bold())
     } else if !rec.has_marks {
-        ("—".into(), Style::new().fg(MUTED))
+        ("—".into(), Style::new().fg(pal().muted))
     } else {
         let pct = total_max
             .filter(|tm| *tm > 0.0)
@@ -217,9 +212,9 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
             None => db::fmt(rec.total),
         };
         let st = if rec.is_below_pass() {
-            Style::new().fg(FAIL_FG).bold()
+            Style::new().fg(pal().fail_fg).bold()
         } else {
-            Style::new().fg(PASS_FG).bold()
+            Style::new().fg(pal().pass_fg).bold()
         };
         (base, st)
     };
@@ -228,13 +223,13 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
         .map(|p| format!("   (Pass ≥ {})", db::fmt(p)))
         .unwrap_or_default();
     let total_lines = vec![
-        Line::styled("─".repeat(inner.width as usize), Style::new().fg(GRID_LINE)),
+        Line::styled("─".repeat(inner.width as usize), Style::new().fg(pal().grid_line)),
         Line::from(vec![
-            Span::styled(" Total Marks : ", Style::new().fg(ACCENT).bold()),
+            Span::styled(" Total Marks : ", Style::new().fg(pal().accent).bold()),
             Span::styled(tot_val, tot_style),
-            Span::styled(pass_note, Style::new().fg(MUTED)),
+            Span::styled(pass_note, Style::new().fg(pal().muted)),
         ])
-        .style(Style::new().bg(HDR_BG)),
+        .style(Style::new().bg(pal().hdr_bg)),
     ];
     f.render_widget(Paragraph::new(total_lines), total_area);
 }
@@ -248,21 +243,21 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
     let q = &mut app.query;
     let filter_block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(ACCENT))
+        .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
-        .title(Span::styled(" 🔍 Query Filters ", Style::new().fg(ACCENT).bold()));
+        .title(Span::styled(" 🔍 Query Filters ", Style::new().fg(pal().accent).bold()));
     let filter_inner = filter_block.inner(filter_area);
     f.render_widget(filter_block, filter_area);
 
     let field_spans = |idx: usize, label: &str, val: String, is_text: bool| -> Vec<Span<'static>> {
         let focused = q.focus == idx;
-        let lbl_style = if focused { Style::new().fg(ACCENT_ALT).bold() } else { Style::new().fg(MUTED) };
+        let lbl_style = if focused { Style::new().fg(pal().accent_alt).bold() } else { Style::new().fg(pal().muted) };
         let val_style = if focused {
-            Style::new().fg(Color::Black).bg(ACCENT_ALT).bold()
+            Style::new().fg(on(pal().accent_alt)).bg(pal().accent_alt).bold()
         } else if val == "—" || val == "All" || val == "All batches" || val == "All statuses" {
-            Style::new().fg(Color::White)
+            Style::new().fg(pal().fg)
         } else {
-            Style::new().fg(ACCENT).bold()
+            Style::new().fg(pal().accent).bold()
         };
         let shown = if focused && is_text {
             format!(" {val}▏ ")
@@ -388,13 +383,13 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
 
     let res_block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(ACCENT))
+        .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
         .title(res_title);
     if q.filtered.is_empty() {
         f.render_widget(
             Paragraph::new("No records match the current filters. Press Ctrl+R to reset.")
-                .style(Style::new().fg(MUTED))
+                .style(Style::new().fg(pal().muted))
                 .alignment(Alignment::Center)
                 .block(res_block),
             results_area,
@@ -414,10 +409,10 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
     } else {
         (10, 8, 8, 8)
     };
-    let vsep = || Cell::from(" │ ").style(Style::new().fg(GRID_LINE));
+    let vsep = || Cell::from(" │ ").style(Style::new().fg(pal().grid_line));
     let right = |s: String, style: Style| Cell::new(Line::from(s).right_aligned()).style(style);
 
-    let mut hdr_cells = vec![right("#".into(), Style::new().fg(MUTED))];
+    let mut hdr_cells = vec![right("#".into(), Style::new().fg(pal().muted))];
     if show_batch {
         hdr_cells.extend([vsep(), Cell::from("Batch")]);
     }
@@ -436,7 +431,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         hdr_cells.extend([vsep(), Cell::from("Status")]);
     }
     let header = Row::new(hdr_cells)
-        .style(Style::new().fg(ACCENT).bg(HDR_BG).bold())
+        .style(Style::new().fg(pal().accent).bg(pal().hdr_bg).bold())
         .bottom_margin(1);
 
     let rows: Vec<Row> = q
@@ -446,7 +441,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         .map(|(di, &ri)| {
             let r = &q.records[ri];
             let selected = di == q.sel;
-            let idx_style = if selected { Style::new().fg(ACCENT).bold() } else { Style::new().fg(MUTED) };
+            let idx_style = if selected { Style::new().fg(pal().accent).bold() } else { Style::new().fg(pal().muted) };
             let marks_str = if r.absent {
                 "Absent".to_string()
             } else {
@@ -457,24 +452,24 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
                     .join("  ")
             };
             let (total_str, total_style) = if r.absent {
-                ("A".into(), Style::new().fg(ABSENT_FG).bold())
+                ("A".into(), Style::new().fg(pal().absent_fg).bold())
             } else if !r.has_marks {
-                ("—".into(), Style::new().fg(MUTED))
+                ("—".into(), Style::new().fg(pal().muted))
             } else if r.is_below_pass() {
-                (db::fmt(r.total), Style::new().fg(FAIL_FG).bold())
+                (db::fmt(r.total), Style::new().fg(pal().fail_fg).bold())
             } else {
-                (db::fmt(r.total), Style::new().fg(PASS_FG))
+                (db::fmt(r.total), Style::new().fg(pal().pass_fg))
             };
             let (status_str, status_style) = if r.absent {
-                ("Absent", Style::new().fg(ABSENT_FG).bold())
+                ("Absent", Style::new().fg(pal().absent_fg).bold())
             } else if r.is_below_pass() {
-                ("Below", Style::new().fg(FAIL_FG).bold())
+                ("Below", Style::new().fg(pal().fail_fg).bold())
             } else if r.is_passed() {
-                ("Pass", Style::new().fg(PASS_FG))
+                ("Pass", Style::new().fg(pal().pass_fg))
             } else if r.has_marks {
-                ("Entered", Style::new().fg(Color::White))
+                ("Entered", Style::new().fg(pal().fg))
             } else {
-                ("Pending", Style::new().fg(MUTED))
+                ("Pending", Style::new().fg(pal().muted))
             };
 
             let mut cells = vec![right((di + 1).to_string(), idx_style)];
@@ -486,9 +481,9 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
                 let name = if r.name.is_empty() { "—".into() } else { fit_text(&r.name, 18) };
                 cells.extend([
                     vsep(),
-                    Cell::from(prn).style(if r.prn.is_empty() { Style::new().fg(MUTED) } else { Style::default() }),
+                    Cell::from(prn).style(if r.prn.is_empty() { Style::new().fg(pal().muted) } else { Style::default() }),
                     vsep(),
-                    Cell::from(name).style(if r.name.is_empty() { Style::new().fg(MUTED) } else { Style::default() }),
+                    Cell::from(name).style(if r.name.is_empty() { Style::new().fg(pal().muted) } else { Style::default() }),
                 ]);
             }
             cells.extend([
@@ -500,7 +495,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
                 }),
                 vsep(),
                 Cell::from(fit_text(&marks_str, marks_w))
-                    .style(if r.absent { Style::new().fg(ABSENT_FG) } else { Style::new().fg(Color::Gray) }),
+                    .style(if r.absent { Style::new().fg(pal().absent_fg) } else { Style::new().fg(pal().muted) }),
                 vsep(),
                 right(total_str, total_style),
             ]);
@@ -510,9 +505,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
 
             let row = Row::new(cells);
             if selected {
-                row.style(Style::new().bg(SEL_ROW_BG))
-            } else if di % 2 == 1 {
-                row.style(Style::new().bg(ZEBRA_BG))
+                row.style(Style::new().bg(pal().sel_row_bg))
             } else {
                 row
             }
@@ -557,7 +550,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .begin_symbol(None)
                 .end_symbol(None)
-                .thumb_style(Style::new().fg(ACCENT)),
+                .thumb_style(Style::new().fg(pal().accent)),
             results_area.inner(Margin { vertical: 1, horizontal: 0 }),
             &mut sb_state,
         );

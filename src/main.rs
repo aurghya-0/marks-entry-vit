@@ -29,6 +29,7 @@ fn main() {
     };
     let mut app = app::App::new(conn);
     let mut terminal = ratatui::init();
+    ui::init_theme();
     let res = run(&mut terminal, &mut app);
     ratatui::restore();
     if let Err(e) = res {
