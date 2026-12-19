@@ -484,11 +484,54 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 f.render_stateful_widget(list, list_rect, &mut st);
                 f.render_widget(
                     Paragraph::new(Line::styled(
-                        "↑↓ select   Enter export   Esc cancel",
+                        "↑↓ select   Space customise   Enter export   Esc cancel",
                         Style::new().fg(MUTED),
                     )),
                     hint_rect,
                 );
+            }
+            Modal::Ff876Identifiers { batch_name, options, focus, .. } => {
+                let area = centered(f.area(), 64, 14);
+                f.render_widget(Clear, area);
+                let outer = Block::bordered()
+                    .title(format!(" 📄 FF: 876 Student Identifiers · {batch_name} "))
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::new().fg(ACCENT))
+                    .padding(Padding::horizontal(1));
+                let inner = outer.inner(area);
+                f.render_widget(outer, area);
+
+                let choices = [
+                    ("r", "Roll number", options.include_roll),
+                    ("p", "PRN", options.include_prn),
+                ];
+                let mut lines = vec![
+                    Line::raw("Choose what to print for each student. Both are optional."),
+                    Line::raw(""),
+                ];
+                for (index, (key, label, checked)) in choices.into_iter().enumerate() {
+                    let selected = index == *focus;
+                    let marker = if checked { "☑" } else { "☐" };
+                    let style = if selected {
+                        Style::new().fg(Color::Black).bg(ACCENT_ALT).bold()
+                    } else {
+                        Style::new().fg(Color::White)
+                    };
+                    lines.push(Line::from(vec![
+                        Span::styled(if selected { " ▶ " } else { "   " }, style),
+                        Span::styled(format!("[{key}] {marker} {label}"), style),
+                    ]));
+                    lines.push(Line::raw(""));
+                }
+                lines.push(Line::styled(
+                    "Neither selected: export names and signatures only.",
+                    Style::new().fg(MUTED),
+                ));
+                lines.push(Line::styled(
+                    "Space/r/p toggle   ↑↓ select   Enter export   Esc cancel",
+                    Style::new().fg(MUTED),
+                ));
+                f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
             }
         }
     }

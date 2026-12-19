@@ -67,6 +67,30 @@ impl Default for AckFormMeta {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ff876IdentifierOptions {
+    pub include_roll: bool,
+    pub include_prn: bool,
+}
+
+impl Default for Ff876IdentifierOptions {
+    fn default() -> Self {
+        Self {
+            include_roll: true,
+            include_prn: true,
+        }
+    }
+}
+
+impl From<&AckFormMeta> for Ff876IdentifierOptions {
+    fn from(meta: &AckFormMeta) -> Self {
+        Self {
+            include_roll: meta.show_roll,
+            include_prn: meta.show_prn,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct BatchGroupInfo {
     pub id: i64,

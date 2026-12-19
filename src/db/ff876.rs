@@ -56,14 +56,37 @@ pub fn export_ff876_typst(
     batch_name: &str,
     meta: &AckFormMeta,
 ) -> Result<String, Box<dyn Error>> {
-    let path = batch_export_path(batch_name, "forms", "FF876_acknowledgement.typ")?;
-    export_ff876_typst_to(conn, group_id, meta, &path)
+    let options = Ff876IdentifierOptions::from(meta);
+    export_ff876_typst_with_options(conn, group_id, batch_name, meta, options)
 }
 
+pub fn export_ff876_typst_with_options(
+    conn: &Connection,
+    group_id: i64,
+    batch_name: &str,
+    meta: &AckFormMeta,
+    options: Ff876IdentifierOptions,
+) -> Result<String, Box<dyn Error>> {
+    let path = batch_export_path(batch_name, "forms", "FF876_acknowledgement.typ")?;
+    export_ff876_typst_to_with_options(conn, group_id, meta, options, &path)
+}
+
+#[allow(dead_code)]
 pub fn export_ff876_typst_to(
     conn: &Connection,
     group_id: i64,
     meta: &AckFormMeta,
+    path: &str,
+) -> Result<String, Box<dyn Error>> {
+    let options = Ff876IdentifierOptions::from(meta);
+    export_ff876_typst_to_with_options(conn, group_id, meta, options, path)
+}
+
+pub fn export_ff876_typst_to_with_options(
+    conn: &Connection,
+    group_id: i64,
+    meta: &AckFormMeta,
+    options: Ff876IdentifierOptions,
     path: &str,
 ) -> Result<String, Box<dyn Error>> {
     use std::fmt::Write as _;
@@ -79,8 +102,8 @@ pub fn export_ff876_typst_to(
             .map(|r| (r, String::new(), String::new()))
             .collect()
     };
-    let show_roll = meta.show_roll;
-    let show_prn = meta.show_prn;
+    let show_roll = options.include_roll;
+    let show_prn = options.include_prn;
     let show_id = show_roll || show_prn;
 
     let field_line = |label: &str, val: &str, min_w: &str| -> String {
@@ -154,7 +177,7 @@ pub fn export_ff876_typst_to(
     let _ = writeln!(doc, "#table(");
     if show_id {
         let id_header = match (show_roll, show_prn) {
-            (true, true) => "Roll no /\\ GR no",
+            (true, true) => "Roll no /\\ PRN",
             (true, false) => "Roll no",
             (false, true) => "PRN",
             (false, false) => unreachable!(),
@@ -184,12 +207,16 @@ pub fn export_ff876_typst_to(
             let roll = roll.trim();
             let prn = prn.trim();
             let id_expr = match (show_roll, show_prn) {
-                (true, true) if !prn.is_empty() => format!(
+                (true, true) if !roll.is_empty() && !prn.is_empty() => format!(
                     "text(size: 8.5pt)[#({}) \\ #text(size: 7.5pt)[#({})]]",
                     typst_str(roll),
                     typst_str(prn)
                 ),
-                (true, _) => format!("text(size: 9pt, {})", typst_str(roll)),
+                (true, true) => format!(
+                    "text(size: 9pt, {})",
+                    typst_str(if !roll.is_empty() { roll } else { prn })
+                ),
+                (true, false) => format!("text(size: 9pt, {})", typst_str(roll)),
                 (false, true) => format!("text(size: 9pt, {})", typst_str(prn)),
                 (false, false) => unreachable!(),
             };

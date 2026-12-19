@@ -114,6 +114,9 @@ impl App {
                 Modal::AckIdChoice { group_id, batch_name, meta, sel } => {
                     self.key_ack_id_choice(key, group_id, batch_name, meta, sel)
                 }
+                Modal::Ff876Identifiers { group_id, batch_name, meta, options, focus } => {
+                    self.key_ff876_identifiers_modal(key, group_id, batch_name, meta, options, focus)
+                }
             }
             return;
         }

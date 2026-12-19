@@ -310,6 +310,16 @@ impl App {
             KeyCode::End => {
                 self.modal = Some(Modal::AckIdChoice { group_id, batch_name, meta, sel: N - 1 });
             }
+            KeyCode::Char(' ') => {
+                let options = db::Ff876IdentifierOptions::from(&meta);
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id,
+                    batch_name,
+                    meta,
+                    options,
+                    focus: 0,
+                });
+            }
             KeyCode::Enter => {
                 let (show_roll, show_prn) = match sel {
                     0 => (true, true),
@@ -328,6 +338,71 @@ impl App {
                 }
             }
             _ => self.modal = Some(Modal::AckIdChoice { group_id, batch_name, meta, sel }),
+        }
+    }
+
+    pub(super) fn key_ff876_identifiers_modal(
+        &mut self,
+        key: KeyEvent,
+        group_id: i64,
+        batch_name: String,
+        mut meta: db::AckFormMeta,
+        mut options: db::Ff876IdentifierOptions,
+        mut focus: usize,
+    ) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Tab | KeyCode::Down | KeyCode::Right
+            | KeyCode::BackTab | KeyCode::Up | KeyCode::Left => {
+                focus = (focus + 1) % 2;
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
+            KeyCode::Char(' ') => {
+                if focus == 0 {
+                    options.include_roll = !options.include_roll;
+                } else {
+                    options.include_prn = !options.include_prn;
+                }
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
+            KeyCode::Char('r') | KeyCode::Char('R') => {
+                options.include_roll = !options.include_roll;
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
+            KeyCode::Char('p') | KeyCode::Char('P') => {
+                options.include_prn = !options.include_prn;
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
+            KeyCode::Enter => {
+                meta.show_roll = options.include_roll;
+                meta.show_prn = options.include_prn;
+                if let Err(e) = db::save_ack_meta(&self.conn, group_id, &meta) {
+                    return self.err(format!("Could not save FF:876 details: {e}"));
+                }
+                match db::export_ff876_typst_with_options(
+                    &self.conn,
+                    group_id,
+                    &batch_name,
+                    &meta,
+                    options,
+                ) {
+                    Ok(out) => self.status = Some((format!("Exported FF:876 form to {out}"), true)),
+                    Err(e) => self.err(format!("FF:876 export failed: {e}")),
+                }
+            }
+            _ => {
+                self.modal = Some(Modal::Ff876Identifiers {
+                    group_id, batch_name, meta, options, focus,
+                });
+            }
         }
     }
 

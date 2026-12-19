@@ -71,6 +71,13 @@ pub enum Modal {
         meta: db::AckFormMeta,
         sel: usize,
     },
+    Ff876Identifiers {
+        group_id: i64,
+        batch_name: String,
+        meta: db::AckFormMeta,
+        options: db::Ff876IdentifierOptions,
+        focus: usize,
+    },
 }
 
 pub struct Setup {
