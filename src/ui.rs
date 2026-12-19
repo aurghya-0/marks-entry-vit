@@ -105,7 +105,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("c", "consolidated"),
             ("/", "query"),
             ("i", "roster"),
-            ("x/y", "CSV/Typst"),
+            ("x", "export"),
             ("d", "delete"),
             ("Esc", "back"),
         ]),
@@ -119,7 +119,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("w", "weight"),
             ("e", "rename"),
             ("i", "roster"),
-            ("x/y", "CSV/Typst"),
+            ("x", "export"),
             ("d", "delete"),
             ("Esc", "back"),
         ]),
@@ -131,7 +131,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("p/m/c/w", "rules"),
             ("a", "COs"),
             ("e", "edit"),
-            ("x/y", "CSV/Typst"),
+            ("x", "export"),
             ("Esc", "back"),
         ]),
         Screen::Consolidated => help_line(&[
@@ -139,19 +139,19 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("r/t", "sort"),
             ("p", "pass"),
             ("a", "COs"),
-            ("x/y", "CSV/Typst"),
+            ("x", "export"),
             ("Esc", "back"),
         ]),
         Screen::Attainment => {
             if matches!(app.attain_mode, AttainMode::Combined { .. }) {
-                help_line(&[("←→/t", "target %"), ("↑↓", "select"), ("x/y", "CSV/Typst"), ("Esc", "back")])
+                help_line(&[("←→/t", "target %"), ("↑↓", "select"), ("x", "export"), ("Esc", "back")])
             } else {
                 help_line(&[
                     ("c", "map COs"),
                     ("m", "max marks"),
                     ("←→/t", "target %"),
                     ("↑↓", "select"),
-                    ("x/y", "CSV/Typst"),
+                    ("x", "export"),
                     ("Esc", "back"),
                 ])
             }
@@ -161,7 +161,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("←→", "option"),
             ("↑↓", "row"),
             ("Enter", "open"),
-            ("Ctrl+X/Y", "CSV/Typst"),
+            ("Ctrl+X", "export"),
             ("Ctrl+R", "reset"),
             ("Esc", "back"),
         ]),
@@ -169,7 +169,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             if app.student_view.typing_lookup {
                 help_line(&[("Enter", "show marksheet"), ("Esc", "back")])
             } else {
-                help_line(&[("←→", "student"), ("↑↓", "questions"), ("/", "find"), ("y", "Typst"), ("Esc", "back")])
+                help_line(&[("←→", "student"), ("↑↓", "questions"), ("/", "find"), ("x", "export"), ("Esc", "back")])
             }
         }
     };
@@ -217,6 +217,50 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                             .border_style(Style::new().fg(ACCENT_ALT)),
                     ),
                     area,
+                );
+            }
+            Modal::ExportMenu { title, items, sel } => {
+                let box_h = (items.len() as u16) + 5;
+                let area = centered(f.area(), 60, box_h);
+                f.render_widget(Clear, area);
+                let list_items = items.iter().enumerate().map(|(i, it)| {
+                    let selected = i == *sel;
+                    ListItem::new(Line::from(vec![
+                        Span::raw(" "),
+                        Span::styled(
+                            format!("[{}]", i + 1),
+                            if selected { Style::new().fg(Color::Black).bold() } else { Style::new().fg(ACCENT_ALT).bold() },
+                        ),
+                        Span::raw("  "),
+                        Span::styled(
+                            format!("{:<30}", it.label),
+                            if selected { Style::new().fg(Color::Black).bold() } else { Style::new().fg(Color::White).bold() },
+                        ),
+                        Span::styled(
+                            it.desc,
+                            if selected { Style::new().fg(Color::Black) } else { Style::new().fg(MUTED) },
+                        ),
+                    ]))
+                });
+                let outer = Block::bordered()
+                    .title(format!(" 📤 {} ", title.trim()))
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::new().fg(ACCENT))
+                    .padding(Padding::horizontal(1));
+                let inner = outer.inner(area);
+                f.render_widget(outer, area);
+                let [list_rect, hint_rect] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+                let list = List::new(list_items)
+                    .highlight_symbol("▶ ")
+                    .highlight_style(Style::new().fg(Color::Black).bg(ACCENT));
+                let mut st = ListState::default().with_selected(Some(*sel));
+                f.render_stateful_widget(list, list_rect, &mut st);
+                f.render_widget(
+                    Paragraph::new(Line::styled(
+                        "↑↓/1-9 select   Enter export   Esc cancel",
+                        Style::new().fg(MUTED),
+                    )),
+                    hint_rect,
                 );
             }
             Modal::PassInput(buf, err) => draw_input_modal(
@@ -346,6 +390,56 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     Some(msg) => Line::styled(msg.as_str(), Style::new().fg(FAIL_FG)),
                     None => Line::styled(
                         "Tab/↑↓ field   Enter next/create (inherits batch rolls)   Esc cancel",
+                        Style::new().fg(MUTED),
+                    ),
+                };
+                f.render_widget(Paragraph::new(footer_line).wrap(Wrap { trim: true }), err_rect);
+            }
+            Modal::AckForm { batch_name, fields, focus, error, .. } => {
+                let area = centered(f.area(), 68, 22);
+                f.render_widget(Clear, area);
+                let outer = Block::bordered()
+                    .title(format!(" 📄 Export FF: 876 Form · {batch_name} "))
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::new().fg(ACCENT));
+                let inner = outer.inner(area);
+                f.render_widget(outer, area);
+                let [r0, r1, r2, r3, r4, r5, err_rect] = Layout::vertical([
+                    Constraint::Length(3),
+                    Constraint::Length(3),
+                    Constraint::Length(3),
+                    Constraint::Length(3),
+                    Constraint::Length(3),
+                    Constraint::Length(3),
+                    Constraint::Min(1),
+                ])
+                .areas(inner);
+                let slots = [
+                    (r0, "Department"),
+                    (r1, "Course Name"),
+                    (r2, "Course Code"),
+                    (r3, "Year, Division and Branch"),
+                    (r4, "Name of Faculty"),
+                    (r5, "Date & Time slot for viewing ESE answer books"),
+                ];
+                for (i, (rect, label)) in slots.into_iter().enumerate() {
+                    let focused = *focus == i;
+                    let style = if focused { Style::new().fg(ACCENT_ALT) } else { Style::new().fg(MUTED) };
+                    f.render_widget(
+                        Paragraph::new(fields[i].as_str()).block(
+                            Block::bordered().border_style(style).title(format!(" {label} ")),
+                        ),
+                        rect,
+                    );
+                    if focused {
+                        let x = rect.x + 1 + fields[i].chars().count() as u16;
+                        f.set_cursor_position((x.min(rect.right().saturating_sub(2)), rect.y + 1));
+                    }
+                }
+                let footer_line = match error {
+                    Some(msg) => Line::styled(msg.as_str(), Style::new().fg(FAIL_FG)),
+                    None => Line::styled(
+                        "Tab/↑↓ field   Enter next / save for batch & export .typ (+ .pdf)   Esc cancel",
                         Style::new().fg(MUTED),
                     ),
                 };

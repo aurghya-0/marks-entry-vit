@@ -45,6 +45,16 @@ impl QueryRecord {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AckFormMeta {
+    pub department: String,
+    pub course_name: String,
+    pub course_code: String,
+    pub year_div_branch: String,
+    pub faculty_name: String,
+    pub viewing_slot: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct BatchGroupInfo {
     pub id: i64,
@@ -138,7 +148,13 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
              name TEXT NOT NULL,
              created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
              pass_marks REAL,
-             co_target REAL NOT NULL DEFAULT 50.0
+             co_target REAL NOT NULL DEFAULT 50.0,
+             ff_department TEXT NOT NULL DEFAULT '',
+             ff_course_name TEXT NOT NULL DEFAULT '',
+             ff_course_code TEXT NOT NULL DEFAULT '',
+             ff_year_div_branch TEXT NOT NULL DEFAULT '',
+             ff_faculty_name TEXT NOT NULL DEFAULT '',
+             ff_viewing_slot TEXT NOT NULL DEFAULT ''
          );
          CREATE TABLE IF NOT EXISTS batches (
              id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -175,6 +191,21 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     }
     if !table_column_exists(conn, "batches", "weight_marks")? {
         conn.execute("ALTER TABLE batches ADD COLUMN weight_marks REAL", [])?;
+    }
+    for col in [
+        "ff_department",
+        "ff_course_name",
+        "ff_course_code",
+        "ff_year_div_branch",
+        "ff_faculty_name",
+        "ff_viewing_slot",
+    ] {
+        if !table_column_exists(conn, "course_batches", col)? {
+            conn.execute(
+                &format!("ALTER TABLE course_batches ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"),
+                [],
+            )?;
+        }
     }
 
     // Migrate any ungrouped legacy assessments into their own `course_batches` parent row.
@@ -1883,6 +1914,188 @@ pub fn export_student_typst_to(rec: &QueryRecord, path: &str) -> Result<String, 
     write_typst_table(path, &title, &subtitle, &headers, &widths, &aligns, &t_rows, None)
 }
 
+pub fn load_ack_meta(conn: &Connection, group_id: i64) -> rusqlite::Result<AckFormMeta> {
+    conn.query_row(
+        "SELECT ff_department, ff_course_name, ff_course_code, ff_year_div_branch, ff_faculty_name, ff_viewing_slot
+         FROM course_batches WHERE id = ?1",
+        [group_id],
+        |r| {
+            Ok(AckFormMeta {
+                department: r.get(0)?,
+                course_name: r.get(1)?,
+                course_code: r.get(2)?,
+                year_div_branch: r.get(3)?,
+                faculty_name: r.get(4)?,
+                viewing_slot: r.get(5)?,
+            })
+        },
+    )
+}
+
+pub fn save_ack_meta(conn: &Connection, group_id: i64, meta: &AckFormMeta) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE course_batches
+         SET ff_department = ?1, ff_course_name = ?2, ff_course_code = ?3,
+             ff_year_div_branch = ?4, ff_faculty_name = ?5, ff_viewing_slot = ?6
+         WHERE id = ?7",
+        params![
+            meta.department.trim(),
+            meta.course_name.trim(),
+            meta.course_code.trim(),
+            meta.year_div_branch.trim(),
+            meta.faculty_name.trim(),
+            meta.viewing_slot.trim(),
+            group_id
+        ],
+    )?;
+    Ok(())
+}
+
+/// Generates VIT official form FF: 876 ("Acknowledgement from Students on viewing ESE answer books")
+/// as `<batch>_<group_id>_FF876_acknowledgement.typ` (and compiles `.pdf` if `typst` is on `PATH`).
+pub fn export_ff876_typst(
+    conn: &Connection,
+    group_id: i64,
+    batch_name: &str,
+    meta: &AckFormMeta,
+) -> Result<String, Box<dyn Error>> {
+    let path = format!("{}_{}_FF876_acknowledgement.typ", safe_filename(batch_name), group_id);
+    export_ff876_typst_to(conn, group_id, meta, &path)
+}
+
+pub fn export_ff876_typst_to(
+    conn: &Connection,
+    group_id: i64,
+    meta: &AckFormMeta,
+    path: &str,
+) -> Result<String, Box<dyn Error>> {
+    use std::fmt::Write as _;
+    let roster = load_group_students(conn, group_id)?;
+    let students: Vec<(String, String)> = if !roster.is_empty() {
+        roster
+            .into_iter()
+            .map(|s| {
+                let id_cell = if s.prn.trim().is_empty() {
+                    s.roll_number
+                } else {
+                    format!("{}\n{}", s.roll_number, s.prn)
+                };
+                (id_cell, s.name)
+            })
+            .collect()
+    } else {
+        load_group_rolls(conn, group_id)?
+            .into_iter()
+            .map(|r| (r, String::new()))
+            .collect()
+    };
+
+    let field_line = |label: &str, val: &str, min_w: &str| -> String {
+        if val.trim().is_empty() {
+            format!(
+                "#par(leading: 0.6em)[{label} #box(width: {min_w}, stroke: (bottom: 0.6pt + black))[]]"
+            )
+        } else {
+            format!(
+                "#par(leading: 0.6em)[{label} #box(stroke: (bottom: 0.6pt + black), inset: (x: 4pt, bottom: 1pt))[{}]]",
+                format!("#({})", typst_str(val.trim()))
+            )
+        }
+    };
+
+    let mut doc = String::new();
+    let _ = writeln!(doc, "#set page(paper: \"a4\", margin: (x: 2.2cm, y: 2.2cm))");
+    let _ = writeln!(
+        doc,
+        "#set text(font: (\"Times New Roman\", \"Liberation Serif\", \"DejaVu Serif\"), size: 10.5pt, fill: black)"
+    );
+    let _ = writeln!(
+        doc,
+        "#box(width: 100%, stroke: (bottom: 0.8pt + black), inset: (bottom: 2pt))["
+    );
+    let _ = writeln!(
+        doc,
+        "  #text(weight: \"bold\", size: 12pt)[Vishwakarma Institute of Technology]"
+    );
+    let _ = writeln!(doc, "  #h(1fr)");
+    let _ = writeln!(
+        doc,
+        "  #text(weight: \"bold\", size: 10.5pt)[Issue 01 : Rev No. 00 : Dt. 05/02/26]"
+    );
+    let _ = writeln!(doc, "]");
+    let _ = writeln!(doc, "#v(10pt)");
+    let _ = writeln!(
+        doc,
+        "#grid(columns: (1fr, auto), text(weight: \"bold\")[Title: Acknowledgement from Students on viewing ESE answer books], text(weight: \"bold\")[FF: 876])"
+    );
+    let _ = writeln!(doc, "#v(14pt)");
+    let _ = writeln!(doc, "{}", field_line("Department :", &meta.department, "4.6cm"));
+    let _ = writeln!(doc, "#v(4pt)");
+    let _ = writeln!(doc, "{}", field_line("Course Name :", &meta.course_name, "4.6cm"));
+    let _ = writeln!(doc, "#v(4pt)");
+    let _ = writeln!(doc, "{}", field_line("Course Code :", &meta.course_code, "4.6cm"));
+    let _ = writeln!(doc, "#v(4pt)");
+    let _ = writeln!(
+        doc,
+        "{}",
+        field_line("Year, Division and Branch :", &meta.year_div_branch, "4.6cm")
+    );
+    let _ = writeln!(doc, "#v(4pt)");
+    let _ = writeln!(doc, "{}", field_line("Name of Faculty:", &meta.faculty_name, "4.6cm"));
+    let _ = writeln!(doc, "#v(4pt)");
+    let _ = writeln!(
+        doc,
+        "{}",
+        field_line(
+            "Date & Time slot for viewing ESE answer books :",
+            &meta.viewing_slot,
+            "4.6cm"
+        )
+    );
+    let _ = writeln!(doc, "#v(14pt)");
+    let _ = writeln!(
+        doc,
+        "Following are the list of students who have seen their answer books of the course mentioned above."
+    );
+    let _ = writeln!(doc, "#v(12pt)");
+    let _ = writeln!(doc, "#table(");
+    let _ = writeln!(doc, "  columns: (2.3cm, 1fr, 3.6cm),");
+    let _ = writeln!(doc, "  rows: (auto, 0.85cm),");
+    let _ = writeln!(doc, "  align: (center + horizon, left + horizon, center + horizon),");
+    let _ = writeln!(doc, "  inset: (x: 5pt, y: 3pt),");
+    let _ = writeln!(doc, "  stroke: 0.6pt + black,");
+    let _ = writeln!(
+        doc,
+        "  text(weight: \"bold\", size: 9.5pt)[Roll no /\\ GR no], align(center, text(weight: \"bold\", size: 10pt)[Name of Student]), text(weight: \"bold\", size: 10pt)[Sign],"
+    );
+    for (id_cell, name) in &students {
+        let mut id_parts = id_cell.split('\n');
+        let roll = id_parts.next().unwrap_or("");
+        let prn = id_parts.next();
+        let id_expr = match prn {
+            Some(p) if !p.trim().is_empty() => format!(
+                "text(size: 8.5pt)[#({}) \\ #text(size: 7.5pt)[#({})]]",
+                typst_str(roll),
+                typst_str(p)
+            ),
+            _ => format!("text(size: 9pt, {})", typst_str(roll)),
+        };
+        let _ = writeln!(
+            doc,
+            "  {id_expr}, text(size: 9.5pt, {}), \"\",",
+            typst_str(name)
+        );
+    }
+    let _ = writeln!(doc, ")");
+    let _ = writeln!(doc, "#v(18pt)");
+    let _ = writeln!(doc, "Signature of faculty:");
+    let _ = writeln!(doc, "#v(12pt)");
+    let _ = writeln!(doc, "Date:");
+
+    std::fs::write(path, doc)?;
+    Ok(compile_typst_if_available(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2195,5 +2408,49 @@ mod tests {
         let _ = std::fs::remove_file(&p_stu);
         let _ = std::fs::remove_file(p_stu.with_extension("pdf"));
         assert!(stu_txt.contains("Student Marksheet"));
+    }
+
+    #[test]
+    fn ff876_ack_meta_persists_and_exports_typst() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch_with_exam(&conn, "CSDS-A", "End Sem", 2, 2, None, &[]).unwrap();
+        let gid = load(&conn, id).unwrap().unwrap().0.group_id;
+        import_students(
+            &conn,
+            id,
+            &[
+                StudentInfo { prn: "12611172".into(), name: "Aarav Sharma".into(), roll_number: "101".into() },
+                StudentInfo { prn: "12614465".into(), name: "Diya Patel".into(), roll_number: "102".into() },
+            ],
+        )
+        .unwrap();
+
+        let meta = AckFormMeta {
+            department: "Computer Science (AI & DS)".into(),
+            course_name: "Data Structures".into(),
+            course_code: "CS2001".into(),
+            year_div_branch: "SY CSDS-A".into(),
+            faculty_name: "Prof. ABC".into(),
+            viewing_slot: "20/12/2026, 10:00 AM - 12:00 PM".into(),
+        };
+        save_ack_meta(&conn, gid, &meta).unwrap();
+        assert_eq!(load_ack_meta(&conn, gid).unwrap(), meta);
+
+        let p = std::env::temp_dir().join(format!("ff876_test_{}.typ", std::process::id()));
+        let res = export_ff876_typst_to(&conn, gid, &meta, p.to_str().unwrap()).unwrap();
+        let txt = std::fs::read_to_string(&p).unwrap();
+        let pdf = p.with_extension("pdf");
+        let _ = std::fs::remove_file(&p);
+        if res.contains(" and ") {
+            assert!(pdf.exists() && std::fs::metadata(&pdf).unwrap().len() > 0);
+            let _ = std::fs::remove_file(&pdf);
+        }
+        assert!(txt.contains("Vishwakarma Institute of Technology"));
+        assert!(txt.contains("FF: 876"));
+        assert!(txt.contains("Title: Acknowledgement from Students on viewing ESE answer books"));
+        assert!(txt.contains("Data Structures"));
+        assert!(txt.contains("Aarav Sharma"));
+        assert!(txt.contains("12611172"));
+        assert!(txt.contains("Signature of faculty:"));
     }
 }

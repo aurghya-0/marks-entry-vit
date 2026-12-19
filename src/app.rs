@@ -310,9 +310,29 @@ pub enum Action {
     DeleteGroup(i64),
 }
 
+#[derive(Clone, Debug)]
+pub enum ExportAction {
+    GroupMarks { group_id: i64, typst: bool },
+    Assessment { id: i64, order: Option<Vec<usize>>, typst: bool },
+    Consolidated { group_id: i64, typst: bool },
+    CombinedCo { group_id: i64, typst: bool },
+    CurrentCo { typst: bool },
+    Query { typst: bool },
+    StudentTypst,
+    Ff876Form(i64),
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportItem {
+    pub label: &'static str,
+    pub desc: &'static str,
+    pub action: ExportAction,
+}
+
 pub enum Modal {
     Message(String),
     Confirm(String, Action),
+    ExportMenu { title: String, items: Vec<ExportItem>, sel: usize },
     PassInput(String, Option<String>),
     MaxMarks { target_id: Option<i64>, fields: Vec<String>, focus: usize, error: Option<String> },
     CoMap { fields: Vec<String>, focus: usize, error: Option<String> },
@@ -329,6 +349,13 @@ pub enum Modal {
     },
     WeightInput(i64, String, Option<String>),
     RenameAssessment(i64, String, Option<String>),
+    AckForm {
+        group_id: i64,
+        batch_name: String,
+        fields: [String; 6],
+        focus: usize,
+        error: Option<String>,
+    },
 }
 
 pub struct Setup {
@@ -1400,6 +1427,7 @@ impl App {
                     KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {}
                     _ => self.modal = Some(Modal::Confirm(text, action)),
                 },
+                Modal::ExportMenu { title, items, sel } => self.key_export_menu(key, title, items, sel),
                 Modal::PassInput(buf, err) => self.key_pass_modal(key, buf, err),
                 Modal::MaxMarks { target_id, fields, focus, error } => {
                     self.key_max_modal(key, target_id, fields, focus, error)
@@ -1413,6 +1441,9 @@ impl App {
                 }
                 Modal::WeightInput(id, buf, err) => self.key_weight_modal(key, id, buf, err),
                 Modal::RenameAssessment(id, buf, err) => self.key_rename_modal(key, id, buf, err),
+                Modal::AckForm { group_id, batch_name, fields, focus, error } => {
+                    self.key_ack_form_modal(key, group_id, batch_name, fields, focus, error)
+                }
             }
             return;
         }
@@ -2059,14 +2090,35 @@ impl App {
                     self.open_consolidated(gid);
                 }
             }
-            KeyCode::Char('x') => {
+            KeyCode::Char('x' | 'X') => {
                 if let Some(gid) = self.selected_batch() {
-                    self.export_group(gid, false);
-                }
-            }
-            KeyCode::Char('y' | 'Y') => {
-                if let Some(gid) = self.selected_batch() {
-                    self.export_group(gid, true);
+                    let bname = self
+                        .batches
+                        .iter()
+                        .find(|b| b.id == gid)
+                        .map(|b| b.name.clone())
+                        .unwrap_or_else(|| format!("Batch #{gid}"));
+                    self.modal = Some(Modal::ExportMenu {
+                        title: format!(" Export · {bname} "),
+                        items: vec![
+                            ExportItem {
+                                label: "Marks — CSV",
+                                desc: ".csv",
+                                action: ExportAction::GroupMarks { group_id: gid, typst: false },
+                            },
+                            ExportItem {
+                                label: "Marks — Typst",
+                                desc: ".typ (+ .pdf)",
+                                action: ExportAction::GroupMarks { group_id: gid, typst: true },
+                            },
+                            ExportItem {
+                                label: "VIT Form FF: 876",
+                                desc: "ESE viewing sheet",
+                                action: ExportAction::Ff876Form(gid),
+                            },
+                        ],
+                        sel: 0,
+                    });
                 }
             }
             KeyCode::Char('d') => {
@@ -2161,14 +2213,56 @@ impl App {
                 self.modal = Some(Modal::ImportGroupInput(group_id, String::new(), None));
             }
             KeyCode::Char('x' | 'X') => {
+                let mut items = Vec::new();
                 if let Some(a) = selected_exam {
-                    self.export(a.id, None);
+                    items.push(ExportItem {
+                        label: "Selected Assessment — CSV",
+                        desc: ".csv",
+                        action: ExportAction::Assessment { id: a.id, order: None, typst: false },
+                    });
+                    items.push(ExportItem {
+                        label: "Selected Assessment — Typst",
+                        desc: ".typ (+ .pdf)",
+                        action: ExportAction::Assessment { id: a.id, order: None, typst: true },
+                    });
                 }
-            }
-            KeyCode::Char('y' | 'Y') => {
-                if let Some(a) = selected_exam {
-                    self.export_typst(a.id, None);
-                }
+                items.extend([
+                    ExportItem {
+                        label: "Consolidated Marks — CSV",
+                        desc: ".csv",
+                        action: ExportAction::Consolidated { group_id, typst: false },
+                    },
+                    ExportItem {
+                        label: "Consolidated Marks — Typst",
+                        desc: ".typ (+ .pdf)",
+                        action: ExportAction::Consolidated { group_id, typst: true },
+                    },
+                    ExportItem {
+                        label: "Combined CO Attainment — CSV",
+                        desc: ".csv",
+                        action: ExportAction::CombinedCo { group_id, typst: false },
+                    },
+                    ExportItem {
+                        label: "Combined CO Attainment — Typst",
+                        desc: ".typ (+ .pdf)",
+                        action: ExportAction::CombinedCo { group_id, typst: true },
+                    },
+                    ExportItem {
+                        label: "VIT Form FF: 876",
+                        desc: "ESE viewing sheet",
+                        action: ExportAction::Ff876Form(group_id),
+                    },
+                ]);
+                let bname = self
+                    .batch_hub
+                    .as_ref()
+                    .map(|h| h.group.name.clone())
+                    .unwrap_or_else(|| format!("Batch #{group_id}"));
+                self.modal = Some(Modal::ExportMenu {
+                    title: format!(" Export · {bname} "),
+                    items,
+                    sel: 0,
+                });
             }
             KeyCode::Char('d') => {
                 if let Some(a) = selected_exam {
@@ -2493,14 +2587,45 @@ impl App {
                 self.modal = Some(Modal::PassInput(initial, None));
             }
             KeyCode::Char('a' | 'A') => self.open_batch_attainment(gid, Screen::Consolidated),
-            KeyCode::Char('x' | 'X') => self.export_consolidated(false),
-            KeyCode::Char('y' | 'Y') => self.export_consolidated(true),
+            KeyCode::Char('x' | 'X') => {
+                let bname = cs.group.name.clone();
+                self.modal = Some(Modal::ExportMenu {
+                    title: format!(" Export · {bname} "),
+                    items: vec![
+                        ExportItem {
+                            label: "Consolidated Marks — CSV",
+                            desc: ".csv",
+                            action: ExportAction::Consolidated { group_id: gid, typst: false },
+                        },
+                        ExportItem {
+                            label: "Consolidated Marks — Typst",
+                            desc: ".typ (+ .pdf)",
+                            action: ExportAction::Consolidated { group_id: gid, typst: true },
+                        },
+                        ExportItem {
+                            label: "Combined CO Attainment — CSV",
+                            desc: ".csv",
+                            action: ExportAction::CombinedCo { group_id: gid, typst: false },
+                        },
+                        ExportItem {
+                            label: "Combined CO Attainment — Typst",
+                            desc: ".typ (+ .pdf)",
+                            action: ExportAction::CombinedCo { group_id: gid, typst: true },
+                        },
+                        ExportItem {
+                            label: "VIT Form FF: 876",
+                            desc: "ESE viewing sheet",
+                            action: ExportAction::Ff876Form(gid),
+                        },
+                    ],
+                    sel: 0,
+                });
+            }
             _ => {}
         }
     }
 
-    fn export_consolidated(&mut self, typst: bool) {
-        let Some(cs) = self.consolidated.as_ref() else { return };
+    fn export_consolidated_for(&mut self, cs: &ConsolidatedState, typst: bool) {
         let headers: Vec<String> = cs
             .assessments
             .iter()
@@ -2588,6 +2713,105 @@ impl App {
         }
     }
 
+    fn export_consolidated_group(&mut self, group_id: i64, typst: bool) {
+        match ConsolidatedState::build(&self.conn, group_id) {
+            Ok(Some(cs)) => self.export_consolidated_for(&cs, typst),
+            Ok(None) => self.err("That batch no longer exists.".into()),
+            Err(e) => self.err(format!("Export failed: {e}")),
+        }
+    }
+
+    fn key_export_menu(&mut self, key: KeyEvent, title: String, items: Vec<ExportItem>, mut sel: usize) {
+        if items.is_empty() {
+            return;
+        }
+        let n = items.len();
+        sel = sel.min(n - 1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q' | 'Q') => {}
+            KeyCode::Up | KeyCode::Char('k') => {
+                sel = (sel + n - 1) % n;
+                self.modal = Some(Modal::ExportMenu { title, items, sel });
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                sel = (sel + 1) % n;
+                self.modal = Some(Modal::ExportMenu { title, items, sel });
+            }
+            KeyCode::Home => {
+                self.modal = Some(Modal::ExportMenu { title, items, sel: 0 });
+            }
+            KeyCode::End => {
+                self.modal = Some(Modal::ExportMenu { title, items, sel: n - 1 });
+            }
+            KeyCode::Enter => {
+                let action = items[sel].action.clone();
+                self.run_export_action(action);
+            }
+            KeyCode::Char(c) if ('1'..='9').contains(&c) => {
+                let idx = (c as usize) - ('1' as usize);
+                if idx < n {
+                    let action = items[idx].action.clone();
+                    self.run_export_action(action);
+                } else {
+                    self.modal = Some(Modal::ExportMenu { title, items, sel });
+                }
+            }
+            _ => self.modal = Some(Modal::ExportMenu { title, items, sel }),
+        }
+    }
+
+    fn run_export_action(&mut self, action: ExportAction) {
+        match action {
+            ExportAction::GroupMarks { group_id, typst } => self.export_group(group_id, typst),
+            ExportAction::Assessment { id, order, typst } => {
+                if typst {
+                    self.export_typst(id, order.as_deref());
+                } else {
+                    self.export(id, order.as_deref());
+                }
+            }
+            ExportAction::Consolidated { group_id, typst } => {
+                self.export_consolidated_group(group_id, typst);
+            }
+            ExportAction::CombinedCo { group_id, typst } => {
+                match compute_batch_co_report(&self.conn, group_id) {
+                    Ok(Some((group, _, report))) => {
+                        self.write_co_export(&group.name, group.id, group.co_target, &report, true, typst);
+                    }
+                    Ok(None) => self.err("That batch no longer exists.".into()),
+                    Err(e) => self.err(format!("CO export failed: {e}")),
+                }
+            }
+            ExportAction::CurrentCo { typst } => self.export_attainment(typst),
+            ExportAction::Query { typst } => {
+                let recs: Vec<&QueryRecord> = self
+                    .query
+                    .filtered
+                    .iter()
+                    .map(|&i| &self.query.records[i])
+                    .collect();
+                let res = if typst {
+                    db::export_query_typst(&recs)
+                } else {
+                    db::export_query_csv(&recs)
+                };
+                self.status = Some(match res {
+                    Ok(path) => (format!("Exported {} matches to {path}", recs.len()), true),
+                    Err(e) => (format!("Export failed: {e}"), false),
+                });
+            }
+            ExportAction::StudentTypst => {
+                if let Some(rec) = self.student_view.current() {
+                    self.status = Some(match db::export_student_typst(rec) {
+                        Ok(path) => (format!("Exported {path}"), true),
+                        Err(e) => (format!("Export failed: {e}"), false),
+                    });
+                }
+            }
+            ExportAction::Ff876Form(gid) => self.open_ack_form_modal(gid),
+        }
+    }
+
     fn open_batch_attainment(&mut self, group_id: i64, return_to: Screen) {
         match compute_batch_co_report(&self.conn, group_id) {
             Ok(Some((group, assessments, report))) => {
@@ -2600,6 +2824,95 @@ impl App {
         }
     }
 
+    fn open_ack_form_modal(&mut self, group_id: i64) {
+        let batch_name = db::load_group(&self.conn, group_id)
+            .ok()
+            .flatten()
+            .map(|(g, _)| g.name)
+            .unwrap_or_default();
+        let meta = db::load_ack_meta(&self.conn, group_id).unwrap_or_default();
+        let year_div_branch = if meta.year_div_branch.trim().is_empty() {
+            batch_name.clone()
+        } else {
+            meta.year_div_branch
+        };
+        let fields = [
+            meta.department,
+            meta.course_name,
+            meta.course_code,
+            year_div_branch,
+            meta.faculty_name,
+            meta.viewing_slot,
+        ];
+        self.modal = Some(Modal::AckForm {
+            group_id,
+            batch_name,
+            fields,
+            focus: 0,
+            error: None,
+        });
+    }
+
+    fn key_ack_form_modal(
+        &mut self,
+        key: KeyEvent,
+        group_id: i64,
+        batch_name: String,
+        mut fields: [String; 6],
+        mut focus: usize,
+        _err: Option<String>,
+    ) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Tab | KeyCode::Down => {
+                focus = (focus + 1) % 6;
+                self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None });
+            }
+            KeyCode::BackTab | KeyCode::Up => {
+                focus = (focus + 5) % 6;
+                self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None });
+            }
+            KeyCode::Backspace => {
+                fields[focus].pop();
+                self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None });
+            }
+            KeyCode::Delete => {
+                fields[focus].clear();
+                self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None });
+            }
+            KeyCode::Char(c) if !ctrl && !c.is_control() => {
+                if fields[focus].chars().count() < 80 {
+                    fields[focus].push(c);
+                }
+                self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None });
+            }
+            KeyCode::Enter => {
+                if focus < 5 {
+                    focus += 1;
+                    self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None });
+                    return;
+                }
+                let meta = db::AckFormMeta {
+                    department: fields[0].trim().to_string(),
+                    course_name: fields[1].trim().to_string(),
+                    course_code: fields[2].trim().to_string(),
+                    year_div_branch: fields[3].trim().to_string(),
+                    faculty_name: fields[4].trim().to_string(),
+                    viewing_slot: fields[5].trim().to_string(),
+                };
+                if let Err(e) = db::save_ack_meta(&self.conn, group_id, &meta) {
+                    return self.err(format!("Could not save FF:876 details: {e}"));
+                }
+                match db::export_ff876_typst(&self.conn, group_id, &batch_name, &meta) {
+                    Ok(out) => self.status = Some((format!("Exported FF:876 form to {out}"), true)),
+                    Err(e) => self.err(format!("FF:876 export failed: {e}")),
+                }
+            }
+            _ => self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus, error: None }),
+        }
+    }
+
     fn export_group(&mut self, gid: i64, typst: bool) {
         if let Ok(Some((_, assessments))) = db::load_group(&self.conn, gid) {
             if assessments.len() == 1 {
@@ -2609,8 +2922,7 @@ impl App {
                     self.export(assessments[0].id, None);
                 }
             } else {
-                self.open_consolidated(gid);
-                self.export_consolidated(typst);
+                self.export_consolidated_group(gid, typst);
             }
         }
     }
@@ -3135,16 +3447,30 @@ impl App {
                 g.apply_sort(None);
                 self.screen = Screen::Entry;
             }
-            KeyCode::Char('x') => {
+            KeyCode::Char('x' | 'X') => {
                 if let Some(id) = g.id {
                     let order = g.sort.map(|_| g.order.clone());
-                    self.export(id, order.as_deref());
-                }
-            }
-            KeyCode::Char('y' | 'Y') => {
-                if let Some(id) = g.id {
-                    let order = g.sort.map(|_| g.order.clone());
-                    self.export_typst(id, order.as_deref());
+                    let mut items = vec![
+                        ExportItem {
+                            label: "Assessment Marks — CSV",
+                            desc: ".csv",
+                            action: ExportAction::Assessment { id, order: order.clone(), typst: false },
+                        },
+                        ExportItem {
+                            label: "Assessment Marks — Typst",
+                            desc: ".typ (+ .pdf)",
+                            action: ExportAction::Assessment { id, order, typst: true },
+                        },
+                    ];
+                    if let Some(gid) = g.group_id {
+                        items.push(ExportItem {
+                            label: "VIT Form FF: 876",
+                            desc: "ESE viewing sheet",
+                            action: ExportAction::Ff876Form(gid),
+                        });
+                    }
+                    let title = format!(" Export · {} · {} ", g.name, g.exam_name);
+                    self.modal = Some(Modal::ExportMenu { title, items, sel: 0 });
                 }
             }
             _ => {}
@@ -3187,8 +3513,24 @@ impl App {
             KeyCode::Char('t' | 'T' | 'p' | 'P') => self.open_co_target_modal(),
             KeyCode::Char('c' | 'C') if !is_combined => self.open_co_modal(),
             KeyCode::Char('m' | 'M') if !is_combined => self.open_max_modal(),
-            KeyCode::Char('x' | 'X') => self.export_attainment(false),
-            KeyCode::Char('y' | 'Y') => self.export_attainment(true),
+            KeyCode::Char('x' | 'X') => {
+                self.modal = Some(Modal::ExportMenu {
+                    title: " Export CO Attainment ".into(),
+                    items: vec![
+                        ExportItem {
+                            label: "CO Attainment — CSV",
+                            desc: ".csv",
+                            action: ExportAction::CurrentCo { typst: false },
+                        },
+                        ExportItem {
+                            label: "CO Attainment — Typst",
+                            desc: ".typ (+ .pdf)",
+                            action: ExportAction::CurrentCo { typst: true },
+                        },
+                    ],
+                    sel: 0,
+                });
+            }
             _ => {}
         }
     }
@@ -3204,6 +3546,18 @@ impl App {
                 (format!("{} ({})", g.name, g.exam_name), id, g.co_target, g.co_report(), false)
             }
         };
+        self.write_co_export(&batch_name, id, target_pct, &rep, combined, typst);
+    }
+
+    fn write_co_export(
+        &mut self,
+        batch_name: &str,
+        id: i64,
+        target_pct: f64,
+        rep: &CoReport,
+        combined: bool,
+        typst: bool,
+    ) {
         if rep.stats.is_empty() {
             self.status = Some(("No COs mapped yet. Attach COs on assessments first.".into(), false));
             return;
@@ -3241,11 +3595,11 @@ impl App {
                 ov_pct,
                 ov_lvl
             );
-            db::export_co_attainment_typst(&batch_name, id, combined, target_pct, &csv_rows, &sub)
+            db::export_co_attainment_typst(batch_name, id, combined, target_pct, &csv_rows, &sub)
         } else if combined {
-            db::export_combined_co_attainment_csv(&batch_name, id, target_pct, &csv_rows)
+            db::export_combined_co_attainment_csv(batch_name, id, target_pct, &csv_rows)
         } else {
-            db::export_co_attainment_csv(&batch_name, id, target_pct, &csv_rows)
+            db::export_co_attainment_csv(batch_name, id, target_pct, &csv_rows)
         };
         match res {
             Ok(p) => self.status = Some((format!("Saved {p}"), true)),
@@ -3300,28 +3654,21 @@ impl App {
             return;
         }
         if ctrl && key.code == KeyCode::Char('x') {
-            let recs: Vec<&QueryRecord> = self
-                .query
-                .filtered
-                .iter()
-                .map(|&i| &self.query.records[i])
-                .collect();
-            self.status = Some(match db::export_query_csv(&recs) {
-                Ok(path) => (format!("Exported {} matches to {path}", recs.len()), true),
-                Err(e) => (format!("Export failed: {e}"), false),
-            });
-            return;
-        }
-        if ctrl && key.code == KeyCode::Char('y') {
-            let recs: Vec<&QueryRecord> = self
-                .query
-                .filtered
-                .iter()
-                .map(|&i| &self.query.records[i])
-                .collect();
-            self.status = Some(match db::export_query_typst(&recs) {
-                Ok(path) => (format!("Exported {} matches to Typst {path}", recs.len()), true),
-                Err(e) => (format!("Typst export failed: {e}"), false),
+            self.modal = Some(Modal::ExportMenu {
+                title: " Export Query Results ".into(),
+                items: vec![
+                    ExportItem {
+                        label: "Query Matches — CSV",
+                        desc: "marks_query.csv",
+                        action: ExportAction::Query { typst: false },
+                    },
+                    ExportItem {
+                        label: "Query Matches — Typst",
+                        desc: "marks_query.typ (+ .pdf)",
+                        action: ExportAction::Query { typst: true },
+                    },
+                ],
+                sel: 0,
             });
             return;
         }
@@ -3582,11 +3929,16 @@ impl App {
                     self.student_view.q_scroll = (self.student_view.q_scroll + 1).min(nq - 1);
                 }
             }
-            KeyCode::Char('y' | 'Y') => {
-                if let Some(rec) = self.student_view.current() {
-                    self.status = Some(match db::export_student_typst(rec) {
-                        Ok(path) => (format!("Exported Typst marksheet to {path}"), true),
-                        Err(e) => (format!("Typst export failed: {e}"), false),
+            KeyCode::Char('x' | 'X') => {
+                if self.student_view.current().is_some() {
+                    self.modal = Some(Modal::ExportMenu {
+                        title: " Export Student Marksheet ".into(),
+                        items: vec![ExportItem {
+                            label: "Student Marksheet — Typst",
+                            desc: ".typ (+ .pdf)",
+                            action: ExportAction::StudentTypst,
+                        }],
+                        sel: 0,
                     });
                 }
             }
@@ -4198,5 +4550,42 @@ mod tests {
         assert_eq!(report.stats[1].attained_count, 2);
         assert!((report.stats[1].attainment_pct.unwrap() - 100.0).abs() < 1e-6);
         assert_eq!(report.stats[1].level, Some(3));
+    }
+
+    #[test]
+    fn ack_form_modal_prefills_saves_and_reloads_metadata() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch_with_exam(&conn, "CSDS-A", "End Sem", 2, 1, None, &[]).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+
+        let mut app = App::new(conn);
+        app.open_batch(gid);
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::ExportMenu { items, .. }) if items.len() == 7));
+        // Select option 7: VIT Form FF: 876
+        app.on_key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::AckForm { fields, .. }) if fields[3] == "CSDS-A"));
+
+        for c in "CS".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> course name
+        for c in "DBMS".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> course code
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> year/div/branch
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> faculty
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // -> viewing slot
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // submit (saves meta + exports)
+
+        let saved = db::load_ack_meta(&app.conn, gid).unwrap();
+        assert_eq!(saved.department, "CS");
+        assert_eq!(saved.course_name, "DBMS");
+        assert_eq!(saved.year_div_branch, "CSDS-A");
+
+        // Clean up generated test artifact files in cwd.
+        let _ = std::fs::remove_file(format!("CSDS-A_{gid}_FF876_acknowledgement.typ"));
+        let _ = std::fs::remove_file(format!("CSDS-A_{gid}_FF876_acknowledgement.pdf"));
     }
 }
