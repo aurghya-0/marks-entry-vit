@@ -9,9 +9,9 @@ const path = require("node:path");
 const exe = process.platform === "win32" ? "marks-entry-vit.exe" : "marks-entry-vit";
 // Prefer the native build; on arm64 Windows/macOS an x64 binary also runs
 // (Windows emulation / Rosetta) when no arm64 package is available.
-const candidates = [`marks-entry-vit-${process.platform}-${process.arch}`];
+const candidates = [`@aurghya-0/marks-entry-vit-${process.platform}-${process.arch}`];
 if (process.arch === "arm64" && (process.platform === "win32" || process.platform === "darwin")) {
-  candidates.push(`marks-entry-vit-${process.platform}-x64`);
+  candidates.push(`@aurghya-0/marks-entry-vit-${process.platform}-x64`);
 }
 
 let binary;

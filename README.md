@@ -115,6 +115,22 @@ sudo apt install marks-entry-vit
 
 The apt repository is unsigned, hence `[trusted=yes]`. The `.deb` is also attached to every release for a manual `sudo dpkg -i marks-entry-vit_*.deb`.
 
+### npm (GitHub Packages)
+
+The packages live on the GitHub Packages npm registry. Add these lines to `~/.npmrc` (the token needs `read:packages`):
+
+```ini
+@aurghya-0:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
+```sh
+npm install -g @aurghya-0/marks-entry-vit
+# or without installing:
+npx @aurghya-0/marks-entry-vit
+```
+
+
 ### Prebuilt binaries
 
 Download the archive for your platform from the [Releases](https://github.com/aurghya-0/marks-entry-vit/releases) page (`windows-*.zip`, `linux-*.tar.gz`, `macos-*.tar.gz`), extract it and put `marks-entry-vit` on your `PATH`.

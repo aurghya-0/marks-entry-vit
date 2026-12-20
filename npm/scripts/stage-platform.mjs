@@ -41,6 +41,9 @@ writeFileSync(
         type: "git",
         url: "git+https://github.com/aurghya-0/marks-entry-vit.git",
       },
+      publishConfig: {
+        registry: "https://npm.pkg.github.com",
+      },
       license: "UNLICENSED",
       preferUnplugged: true,
     },

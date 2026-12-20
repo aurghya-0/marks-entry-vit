@@ -1,11 +1,20 @@
-# marks-entry-vit
+# @aurghya-0/marks-entry-vit
 
 Terminal UI for entering, reviewing and exporting exam marks (VIT).
 
+Published to the GitHub Packages npm registry. Authenticate once (a GitHub
+token with `read:packages`; the built-in Actions token works in CI):
+
 ```sh
-npx marks-entry-vit
+# ~/.npmrc
+@aurghya-0:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
+```sh
+npx @aurghya-0/marks-entry-vit
 # or
-npm install -g marks-entry-vit
+npm install -g @aurghya-0/marks-entry-vit
 marks-entry-vit
 ```
 

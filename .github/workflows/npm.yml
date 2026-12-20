@@ -1,11 +1,13 @@
-name: Build npm packages (publishing disabled)
+name: Build npm packages for GitHub Packages
 
-# npm publishing was dropped; this only builds the package layout on demand.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
   build:
@@ -71,7 +73,7 @@ jobs:
       - name: Stage npm package
         run: >
           node npm/scripts/stage-platform.mjs
-          --name marks-entry-vit-${{ matrix.npm_os }}-${{ matrix.npm_cpu }}
+          --name @aurghya-0/marks-entry-vit-${{ matrix.npm_os }}-${{ matrix.npm_cpu }}
           --version ${{ steps.version.outputs.value }}
           --os ${{ matrix.npm_os }}
           --cpu ${{ matrix.npm_cpu }}
@@ -90,16 +92,17 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
-      id-token: write # npm provenance
+      packages: write
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          registry-url: https://registry.npmjs.org
+          registry-url: https://npm.pkg.github.com
+          scope: "@aurghya-0"
 
       - uses: actions/download-artifact@v4
         with:
@@ -118,17 +121,11 @@ jobs:
           node npm/scripts/set-version.mjs "$VERSION"
 
       - name: Publish platform packages
-        if: env.NODE_AUTH_TOKEN != ''
         shell: bash
         run: |
           for dir in npm/dist/*/; do
-            npm publish "$dir" --access public --provenance
+            npm publish "$dir"
           done
 
       - name: Publish launcher package
-        if: env.NODE_AUTH_TOKEN != ''
-        run: npm publish ./npm --access public --provenance
-
-      - name: No npm token
-        if: env.NODE_AUTH_TOKEN == ''
-        run: echo "NPM_TOKEN is not configured; skipping npm publish."
+        run: npm publish ./npm
