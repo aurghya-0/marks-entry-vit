@@ -1,0 +1,14 @@
+Package: marks-entry-vit
+Version: 0.3.0
+Architecture: amd64
+Maintainer: aurghya-0 <aurghya-0@users.noreply.github.com>
+Filename: pool/main/m/marks-entry-vit/marks-entry-vit_0.3.0_amd64.deb
+Size: 1689298
+MD5sum: 8e85e498fb07862a59e63fc9734af1e7
+SHA1: a1d45595187a9250d1f6773a96cfe216312f538c
+SHA256: ddfa0b82fcc3fe82c1c98ddaa652d692e4eeb60e5445b8bc1f21d3be16aba7ac
+Section: utils
+Priority: optional
+Homepage: https://github.com/aurghya-0/marks-entry-vit
+Description: Terminal UI for entering, reviewing and exporting exam marks (VIT)
+
