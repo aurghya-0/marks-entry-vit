@@ -1,6 +1,6 @@
 {
   "name": "marks-entry-vit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Terminal UI for entering, reviewing and exporting exam marks (VIT).",
   "bin": {
     "marks-entry-vit": "bin/marks-entry-vit.js"
@@ -12,11 +12,11 @@
     "node": ">=16"
   },
   "optionalDependencies": {
-    "marks-entry-vit-win32-x64": "0.2.0",
-    "marks-entry-vit-win32-arm64": "0.2.0",
-    "marks-entry-vit-linux-x64": "0.2.0",
-    "marks-entry-vit-darwin-x64": "0.2.0",
-    "marks-entry-vit-darwin-arm64": "0.2.0"
+    "marks-entry-vit-win32-x64": "0.3.0",
+    "marks-entry-vit-win32-arm64": "0.3.0",
+    "marks-entry-vit-linux-x64": "0.3.0",
+    "marks-entry-vit-darwin-x64": "0.3.0",
+    "marks-entry-vit-darwin-arm64": "0.3.0"
   },
   "repository": {
     "type": "git",
