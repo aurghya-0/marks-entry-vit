@@ -92,6 +92,8 @@ jobs:
     permissions:
       contents: read
       id-token: write # npm provenance
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -117,15 +119,17 @@ jobs:
           node npm/scripts/set-version.mjs "$VERSION"
 
       - name: Publish platform packages
+        if: env.NODE_AUTH_TOKEN != ''
         shell: bash
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for dir in npm/dist/*/; do
             npm publish "$dir" --access public --provenance
           done
 
       - name: Publish launcher package
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        if: env.NODE_AUTH_TOKEN != ''
         run: npm publish ./npm --access public --provenance
+
+      - name: No npm token
+        if: env.NODE_AUTH_TOKEN == ''
+        run: echo "NPM_TOKEN is not configured; skipping npm publish."

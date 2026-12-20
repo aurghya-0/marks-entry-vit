@@ -3,3 +3,4 @@ target/
 *.csv
 node_modules/
 npm/dist/
+.commandcode/
