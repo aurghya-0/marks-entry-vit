@@ -99,17 +99,6 @@ exports/                  # created wherever you run the command
 
 ## Install
 
-### npm (all platforms)
-
-Prebuilt binaries for Windows (x64/arm64), Linux (x64) and macOS (x64/arm64):
-
-```sh
-npm install -g marks-entry-vit
-marks-entry-vit
-# or run it without installing:
-npx marks-entry-vit
-```
-
 ### Homebrew (macOS / Linux)
 
 ```sh
@@ -163,4 +152,4 @@ help / version
 `<id|name>` is a numeric id (a leading `#` is allowed) or a case-insensitive part of the batch or exam name when it matches a single entry, e.g. `marks-entry-vit entry 3` or `marks-entry-vit view CSDS-A`.
 
 ## Releases
-`.github/workflows/build.yml` builds Windows, Linux and macOS binaries on every push to `main` and on pull requests (download them from the run's Artifacts). Pushing a tag such as `v0.1.0` publishes every platform archive plus a generated Homebrew formula as a GitHub Release; if a `HOMEBREW_TAP_TOKEN` secret is configured, the `<owner>/homebrew-tap` repository is updated too. The npm packages are published by `.github/workflows/npm.yml` on the same tags (needs an `NPM_TOKEN` secret).
+`.github/workflows/build.yml` builds Windows, Linux and macOS binaries on every push to `main` and on pull requests (download them from the run's Artifacts). Pushing a tag such as `v0.1.0` publishes every platform archive, the `.deb` and a generated Homebrew formula as a GitHub Release, and updates the apt repository on `gh-pages`; if a `HOMEBREW_TAP_TOKEN` secret is configured, the `<owner>/homebrew-tap` repository is updated too.

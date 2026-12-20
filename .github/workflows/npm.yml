@@ -1,8 +1,7 @@
-name: Publish npm package
+name: Build npm packages (publishing disabled)
 
+# npm publishing was dropped; this only builds the package layout on demand.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
