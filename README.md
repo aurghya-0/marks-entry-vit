@@ -116,6 +116,16 @@ npx marks-entry-vit
 brew install aurghya-0/tap/marks-entry-vit
 ```
 
+### Debian / Ubuntu (apt)
+
+```sh
+echo "deb [trusted=yes] https://aurghya-0.github.io/marks-entry-vit stable main" | sudo tee /etc/apt/sources.list.d/marks-entry-vit.list
+sudo apt update
+sudo apt install marks-entry-vit
+```
+
+The apt repository is unsigned, hence `[trusted=yes]`. The `.deb` is also attached to every release for a manual `sudo dpkg -i marks-entry-vit_*.deb`.
+
 ### Prebuilt binaries
 
 Download the archive for your platform from the [Releases](https://github.com/aurghya-0/marks-entry-vit/releases) page (`windows-*.zip`, `linux-*.tar.gz`, `macos-*.tar.gz`), extract it and put `marks-entry-vit` on your `PATH`.
