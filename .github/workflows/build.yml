@@ -92,6 +92,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
@@ -112,13 +114,69 @@ jobs:
             packaging/homebrew/marks-entry-vit.rb.in > dist/marks-entry-vit.rb
           cat dist/marks-entry-vit.rb
 
+      - name: Build Debian package
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          PKG="$(mktemp -d)/marks-entry-vit_${VERSION}_amd64"
+          mkdir -p "$PKG/DEBIAN" "$PKG/usr/bin"
+          tar -xzf dist/marks-entry-vit-linux-x64.tar.gz -C "$PKG/usr/bin"
+          chmod 755 "$PKG/usr/bin/marks-entry-vit"
+          {
+            echo "Package: marks-entry-vit"
+            echo "Version: $VERSION"
+            echo "Architecture: amd64"
+            echo "Maintainer: aurghya-0 <aurghya-0@users.noreply.github.com>"
+            echo "Homepage: https://github.com/${GITHUB_REPOSITORY}"
+            echo "Section: utils"
+            echo "Priority: optional"
+            echo "Description: Terminal UI for entering, reviewing and exporting exam marks (VIT)"
+          } > "$PKG/DEBIAN/control"
+          dpkg-deb --build --root-owner-group "$PKG" "dist/marks-entry-vit_${VERSION}_amd64.deb"
+
       # Tagging a commit (e.g. `git tag v0.1.0 && git push --tags`) publishes
-      # every platform archive plus the Homebrew formula as a GitHub Release.
+      # every platform archive, the .deb and the Homebrew formula as a GitHub Release.
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
           generate_release_notes: true
+
+      # Unsigned apt repository hosted on the gh-pages branch (enable Pages for it):
+      #   deb [trusted=yes] https://<owner>.github.io/<repo> stable main
+      - name: Publish apt repository
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          command -v dpkg-scanpackages >/dev/null || sudo apt-get install -y dpkg-dev
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git worktree add -B gh-pages pages origin/gh-pages
+          else
+            git worktree add --detach pages
+            git -C pages checkout --orphan gh-pages
+            git -C pages rm -rf .
+          fi
+          cd pages
+          mkdir -p pool/main/m/marks-entry-vit dists/stable/main/binary-amd64
+          cp "../dist/marks-entry-vit_${VERSION}_amd64.deb" pool/main/m/marks-entry-vit/
+          dpkg-scanpackages --multiversion pool /dev/null > dists/stable/main/binary-amd64/Packages
+          gzip -9c dists/stable/main/binary-amd64/Packages > dists/stable/main/binary-amd64/Packages.gz
+          {
+            printf 'Origin: marks-entry-vit\nLabel: marks-entry-vit\nSuite: stable\nCodename: stable\nArchitectures: amd64\nComponents: main\nDescription: Marks Entry VIT apt repository\nDate: %s\n' "$(date -Ru)"
+            printf 'MD5Sum:\n'
+            for f in Packages Packages.gz; do
+              printf ' %s %s main/binary-amd64/%s\n' "$(md5sum "dists/stable/main/binary-amd64/$f" | cut -d' ' -f1)" "$(stat -c%s "dists/stable/main/binary-amd64/$f")" "$f"
+            done
+            printf 'SHA256:\n'
+            for f in Packages Packages.gz; do
+              printf ' %s %s main/binary-amd64/%s\n' "$(sha256sum "dists/stable/main/binary-amd64/$f" | cut -d' ' -f1)" "$(stat -c%s "dists/stable/main/binary-amd64/$f")" "$f"
+            done
+          } > dists/stable/Release
+          git add -A
+          git commit -m "marks-entry-vit ${VERSION}" || echo "apt repository unchanged"
+          git push origin gh-pages
 
       # If a HOMEBREW_TAP_TOKEN secret exists, keep <owner>/homebrew-tap updated
       # so `brew install <owner>/tap/marks-entry-vit` always works.
