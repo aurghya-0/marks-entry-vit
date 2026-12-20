@@ -49,7 +49,7 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
                 Style::new().fg(if pending_batches > 0 { pal().accent_alt } else { pal().muted }).bold(),
             ),
             Span::styled("   💾 DB: ", Style::new().fg(pal().muted)),
-            Span::styled(db::DB_FILE, Style::new().fg(pal().accent)),
+            Span::styled(db::db_path_short(), Style::new().fg(pal().accent)),
         ])
         .alignment(Alignment::Center);
         f.render_widget(Paragraph::new(stats_line), stats_rect);

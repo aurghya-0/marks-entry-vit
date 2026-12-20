@@ -1,4 +1,32 @@
-pub const DB_FILE: &str = "marks.db";
+//! The database lives in the user's home directory; exports go to the working directory.
+
+/// The user's home directory.
+pub fn home_dir() -> std::path::PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
+/// Folder in the home directory that holds the database: `~/vit-marks`.
+pub fn data_dir() -> std::path::PathBuf {
+    home_dir().join("vit-marks")
+}
+
+/// Full path of the marks database: `~/vit-marks/marks.db`.
+pub fn db_path() -> std::path::PathBuf {
+    data_dir().join("marks.db")
+}
+
+/// Short display form of the database path, with the home directory as `~`.
+pub fn db_path_short() -> String {
+    let path = db_path();
+    match path.strip_prefix(home_dir()) {
+        Ok(rest) => format!("~{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
 pub const DEFAULT_CO_TARGET: f64 = 50.0;
 pub const DEFAULT_EXAM_NAME: &str = "Assessment 1";
 

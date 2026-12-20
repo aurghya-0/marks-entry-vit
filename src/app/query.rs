@@ -20,7 +20,7 @@ impl StudentViewState {
         self.matches.get(self.pos).and_then(|&ri| self.records.get(ri))
     }
 
-    fn apply_lookup(&mut self) -> bool {
+    pub(crate) fn apply_lookup(&mut self) -> bool {
         let q = self.lookup.trim().to_ascii_lowercase();
         if q.is_empty() {
             return false;

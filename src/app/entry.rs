@@ -36,7 +36,7 @@ impl App {
         }
     }
 
-    pub(super) fn start_setup(&mut self) {
+    pub(crate) fn start_setup(&mut self) {
         self.setup = Setup { fields: Default::default(), focus: 0, error: None };
         self.screen = Screen::Setup;
     }

@@ -3,7 +3,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::*;
 impl App {
     // ---- batch list ----
-    pub(super) fn open_list(&mut self) {
+    pub(crate) fn open_list(&mut self) {
         self.refresh_list();
         self.screen = Screen::List;
     }
@@ -91,7 +91,7 @@ impl App {
     }
 
     // ---- batch hub (assessments inside a batch) ----
-    pub(super) fn open_batch(&mut self, group_id: i64) {
+    pub(crate) fn open_batch(&mut self, group_id: i64) {
         match db::load_group(&self.conn, group_id) {
             Ok(Some((group, assessments))) => {
                 let roster_count = db::load_group_students(&self.conn, group_id).map(|v| v.len()).unwrap_or(0);
@@ -238,7 +238,7 @@ impl App {
     }
 
     // ---- consolidated batch sheet ----
-    pub(super) fn open_consolidated(&mut self, group_id: i64) {
+    pub(crate) fn open_consolidated(&mut self, group_id: i64) {
         match ConsolidatedState::build(&self.conn, group_id) {
             Ok(Some(cs)) => {
                 self.consolidated = Some(cs);
@@ -341,7 +341,7 @@ impl App {
     }
 
     // ---- batch view ----
-    pub(super) fn open_view(&mut self, id: i64) {
+    pub(crate) fn open_view(&mut self, id: i64) {
         match db::load(&self.conn, id) {
             Ok(Some((info, rows))) => {
                 let roster = db::load_students(&self.conn, id).unwrap_or_default();

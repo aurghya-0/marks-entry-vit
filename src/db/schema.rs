@@ -13,10 +13,32 @@ const MARKS_TABLE: &str = "CREATE TABLE marks (
     absent INTEGER NOT NULL DEFAULT 0
 )";
 
-pub fn open() -> rusqlite::Result<Connection> {
-    let conn = Connection::open(DB_FILE)?;
+pub fn open() -> Result<Connection, Box<dyn std::error::Error>> {
+    let path = db_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    migrate_local_db(&path);
+    open_at(&path)
+}
+
+/// Opens (and initializes) a database at a custom path, e.g. from `--db`.
+pub fn open_at(path: &std::path::Path) -> Result<Connection, Box<dyn std::error::Error>> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let conn = Connection::open(path)?;
     init_schema(&conn)?;
     Ok(conn)
+}
+
+/// Copies a `marks.db` from the current directory into the home folder once,
+/// so data entered before the move is not lost. The original file is kept.
+fn migrate_local_db(target: &std::path::Path) {
+    let local = std::path::Path::new("marks.db");
+    if !target.exists() && local.exists() {
+        let _ = std::fs::copy(local, target);
+    }
 }
 
 #[cfg(test)]

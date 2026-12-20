@@ -5,7 +5,7 @@ Windows-friendly Rust CLI for entering exam marks per batch.
 Build: `cargo build --release` (Windows: `target\release\marks-entry-vit.exe`; SQLite is bundled, so only the MSVC build tools are needed).
 Run tests: `cargo test`.
 
-Full-screen terminal UI (ratatui). Run it from any folder; it creates `marks.db` and exports via a unified export menu (`x`, or `Ctrl+X` in Marks Query) offering CSV, PDF reports via Typst (keeps `.typ` only if `typst` is not installed on your `PATH`), and the VIT **FF: 876** acknowledgement form.
+Full-screen terminal UI (ratatui). The marks database lives in your home folder at `~/vit-marks/marks.db`, while exports are written to the folder you run it from. It exports via a unified export menu (`x`, or `Ctrl+X` in Marks Query) offering CSV, PDF reports via Typst (keeps `.typ` only if `typst` is not installed on your `PATH`), and the VIT **FF: 876** acknowledgement form.
 
 The color palette adapts to your terminal theme (light or dark, detected from the terminal background, with `COLORFGBG` as a hint). Press `t` on the main menu to toggle and remember the theme, override the detection with `MARKS_THEME=light` or `MARKS_THEME=dark`, use `NO_COLOR=1` for a monochrome UI, or `MARKS_ASCII=1` if your terminal can't render emoji.
 
@@ -55,11 +55,11 @@ src/
 
 ### Output Folder Layout
 
-All exported files are automatically organized under `exports/`:
+All exported files are automatically organized under `exports/` in the current directory (the database itself lives in `~/vit-marks/marks.db`):
 
 ```text
-marks.db
-exports/
+~/vit-marks/marks.db      # marks database (home folder)
+exports/                  # created wherever you run the command
 ├── <Batch>/
 │   ├── assessments/      # <exam>_<id>.csv, .typ, .pdf
 │   ├── consolidated/     # <batch>_consolidated.csv, .typ, .pdf
@@ -97,9 +97,11 @@ exports/
 | :---: |
 | ![CO Attainment](assets/screenshots/05_co_attainment.png) |
 
-## Install via npm
+## Install
 
-The app is published to npm with prebuilt binaries for Windows (x64), Linux (x64) and macOS (x64/arm64):
+### npm (all platforms)
+
+Prebuilt binaries for Windows (x64/arm64), Linux (x64) and macOS (x64/arm64):
 
 ```sh
 npm install -g marks-entry-vit
@@ -108,5 +110,47 @@ marks-entry-vit
 npx marks-entry-vit
 ```
 
+### Homebrew (macOS / Linux)
+
+```sh
+brew install aurghya-0/tap/marks-entry-vit
+```
+
+### Prebuilt binaries
+
+Download the archive for your platform from the [Releases](https://github.com/aurghya-0/marks-entry-vit/releases) page (`windows-*.zip`, `linux-*.tar.gz`, `macos-*.tar.gz`), extract it and put `marks-entry-vit` on your `PATH`.
+
+### From source
+
+```sh
+cargo install --git https://github.com/aurghya-0/marks-entry-vit
+```
+
+## Command line
+
+The binary can jump straight into a screen:
+
+```text
+marks-entry-vit [options] [command]
+
+new [name]                 Start a new batch (optionally pre-filled name)
+list                       Open saved batches
+batch <id|name>            Open the assessment hub of a batch
+view <id|name>             Open assessment details
+entry <id|name>            Open marks entry for an assessment
+consolidated <id|name>     Open consolidated marks of a batch
+attainment <id|name>       Open CO attainment for an assessment
+export <id|name>           Open the export menu for an assessment
+query [text]               Open marks query, optionally pre-filtered
+student <text>             Open a student's marksheet (roll/PRN/name)
+where                      Print the database path
+help / version
+
+--db <path>                Use a different database file
+--theme <light|dark>       Force the UI theme for this run
+```
+
+`<id|name>` is a numeric id (a leading `#` is allowed) or a case-insensitive part of the batch or exam name when it matches a single entry, e.g. `marks-entry-vit entry 3` or `marks-entry-vit view CSDS-A`.
+
 ## Releases
-`.github/workflows/build.yml` builds the Windows exe on every push to `main` and on pull requests (download it from the run's Artifacts). Pushing a tag such as `v0.1.0` also publishes `marks-entry-vit.exe` as a GitHub Release.
+`.github/workflows/build.yml` builds Windows, Linux and macOS binaries on every push to `main` and on pull requests (download them from the run's Artifacts). Pushing a tag such as `v0.1.0` publishes every platform archive plus a generated Homebrew formula as a GitHub Release; if a `HOMEBREW_TAP_TOKEN` secret is configured, the `<owner>/homebrew-tap` repository is updated too. The npm packages are published by `.github/workflows/npm.yml` on the same tags (needs an `NPM_TOKEN` secret).
