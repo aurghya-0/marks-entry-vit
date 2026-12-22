@@ -1,4 +1,4 @@
-﻿use crate::db::{self, BatchInfo, Row, StudentInfo};
+﻿use crate::db::{self, BatchInfo, ProjectGroup, Row, Section, StudentInfo};
 use ratatui::layout::Rect;
 use ratatui::widgets::TableState;
 use std::cmp::Ordering;
@@ -29,6 +29,21 @@ pub struct Grid {
     pub weight_marks: Option<f64>,
     /// Imported student metadata keyed by lowercased trimmed roll number.
     pub students: HashMap<String, StudentInfo>,
+    /// Sections of the batch (inclusive roll ranges), if any.
+    pub sections: Vec<Section>,
+    /// Project groups of a group subject, if any.
+    pub project_groups: Vec<ProjectGroup>,
+    /// Roll number (lowercased) -> project group number.
+    pub student_groups: HashMap<String, String>,
+    /// Exam schedule and the sections this exam covers (empty = all).
+    pub exam_date: String,
+    pub exam_from: String,
+    pub exam_to: String,
+    pub section_ids: Vec<i64>,
+    /// Subject and theory/practical type of the assessment.
+    pub subject: String,
+    pub subject_code: String,
+    pub exam_type: db::ExamType,
     pub undo_stack: Vec<UndoOp>,
     pub edit_origin: Option<(usize, usize, String)>,
     /// Where the table rows/columns were last drawn, for mouse hit-testing.
@@ -118,6 +133,16 @@ impl Grid {
             co_target: db::DEFAULT_CO_TARGET,
             weight_marks: None,
             students: HashMap::new(),
+            sections: Vec::new(),
+            project_groups: Vec::new(),
+            student_groups: HashMap::new(),
+            exam_date: String::new(),
+            exam_from: String::new(),
+            exam_to: String::new(),
+            section_ids: Vec::new(),
+            subject: String::new(),
+            subject_code: String::new(),
+            exam_type: db::ExamType::default(),
             undo_stack: Vec::new(),
             edit_origin: None,
             hit: GridHit::default(),
@@ -167,8 +192,137 @@ impl Grid {
         g.co_map = co_map;
         g.co_target = info.co_target;
         g.weight_marks = info.weight_marks;
+        g.exam_date = info.exam_date.clone();
+        g.exam_from = info.exam_from.clone();
+        g.exam_to = info.exam_to.clone();
+        g.section_ids = info.section_ids.clone();
+        g.subject = info.subject.clone();
+        g.subject_code = info.subject_code.clone();
+        g.exam_type = info.exam_type;
         g.set_roster(roster);
         g
+    }
+
+    /// Loads an assessment grid (marks, roster, sections and project groups) from the database.
+    pub(super) fn load(conn: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Grid>> {
+        let Some((info, rows)) = db::load(conn, id)? else {
+            return Ok(None);
+        };
+        let roster = db::load_students(conn, id).unwrap_or_default();
+        let mut g = Self::from_rows(&info, &rows, roster);
+        g.reload_meta(conn);
+        Ok(Some(g))
+    }
+
+    /// Reloads the batch's sections and project groups, resizing the row cells to match.
+    pub(super) fn reload_meta(&mut self, conn: &rusqlite::Connection) {
+        if let Some(gid) = self.group_id {
+            self.sections = db::load_sections(conn, gid).unwrap_or_default();
+            self.project_groups = db::load_project_groups(conn, gid).unwrap_or_default();
+            self.student_groups = db::load_student_groups(conn, gid).unwrap_or_default();
+        } else {
+            self.sections.clear();
+            self.project_groups.clear();
+            self.student_groups.clear();
+        }
+        self.sync_extra_cells();
+        // Column indices can shift when sections/groups are added or removed, so
+        // old cell-edit history and a stale cursor column no longer apply.
+        self.undo_stack.clear();
+        self.edit_origin = None;
+        self.col = self.col.min(self.ncols().saturating_sub(1));
+    }
+
+    /// Resizes every row to the current column count and refreshes the group
+    /// column from the saved assignments (the section column is derived when drawing).
+    fn sync_extra_cells(&mut self) {
+        let target = self.ncols();
+        let section_col = self.section_col();
+        let group_col = self.group_col();
+        for r in &mut self.cells {
+            r.resize(target, String::new());
+            if let Some(sc) = section_col {
+                r[sc].clear();
+            }
+            if let Some(gc) = group_col {
+                let key = r[0].trim().to_ascii_lowercase();
+                r[gc] = self.student_groups.get(&key).cloned().unwrap_or_default();
+            }
+        }
+    }
+
+    /// Column of the read-only section column, when the batch has sections.
+    pub fn section_col(&self) -> Option<usize> {
+        (!self.sections.is_empty()).then(|| self.nq + 1)
+    }
+
+    /// Column of the editable project group column, when the batch has groups.
+    pub fn group_col(&self) -> Option<usize> {
+        if self.project_groups.is_empty() && self.student_groups.is_empty() {
+            return None;
+        }
+        Some(self.nq + 1 + usize::from(!self.sections.is_empty()))
+    }
+
+    pub fn is_mark_col(&self, col: usize) -> bool {
+        (1..=self.nq).contains(&col)
+    }
+
+    pub fn section_for_row(&self, row: usize) -> Option<&Section> {
+        let roll = self.cells.get(row)?.first()?;
+        db::section_for_roll(&self.sections, roll)
+    }
+
+    pub fn group_for_row(&self, row: usize) -> Option<&str> {
+        let roll = self.cells.get(row)?.first()?.trim().to_ascii_lowercase();
+        self.student_groups
+            .get(&roll)
+            .map(String::as_str)
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    pub fn project_title_for_row(&self, row: usize) -> Option<&str> {
+        db::project_title(&self.project_groups, self.group_for_row(row)?)
+    }
+
+    /// Code when the subject has one, otherwise its name.
+    pub fn subject_short(&self) -> String {
+        if self.subject_code.trim().is_empty() {
+            self.subject.trim().to_string()
+        } else {
+            self.subject_code.trim().to_string()
+        }
+    }
+
+    /// Moves the cursor to the next (`dir >= 0`) or previous section start in display order.
+    pub fn jump_section(&mut self, dir: isize) -> bool {
+        if self.sections.is_empty() || self.order.is_empty() {
+            return false;
+        }
+        let starts: Vec<usize> = self
+            .order
+            .iter()
+            .enumerate()
+            .filter(|&(di, &ri)| {
+                let sec = self.section_for_row(ri).map(|s| s.id);
+                sec.is_some() && (di == 0 || self.section_for_row(self.order[di - 1]).map(|s| s.id) != sec)
+            })
+            .map(|(di, _)| di)
+            .collect();
+        if starts.is_empty() {
+            return false;
+        }
+        self.row = if dir >= 0 {
+            starts.iter().copied().find(|&s| s > self.row).unwrap_or(starts[0])
+        } else {
+            starts
+                .iter()
+                .copied()
+                .rev()
+                .find(|&s| s < self.row)
+                .unwrap_or(*starts.last().unwrap())
+        };
+        true
     }
 
     pub fn set_roster(&mut self, roster: Vec<StudentInfo>) {
@@ -198,15 +352,18 @@ impl Grid {
 
     /// A student is absent when every marks cell of the row holds the absent marker.
     pub fn is_absent(&self, row: usize) -> bool {
-        self.nq > 0 && self.cells[row][1..].iter().all(|c| c == ABSENT)
+        self.nq > 0 && self.cells[row][1..=self.nq].iter().all(|c| c == ABSENT)
     }
 
     pub fn row_total(&self, row: usize) -> f64 {
-        self.cells[row][1..].iter().filter_map(|s| s.trim().parse::<f64>().ok()).sum()
+        self.cells[row][1..=self.nq]
+            .iter()
+            .filter_map(|s| s.trim().parse::<f64>().ok())
+            .sum()
     }
 
     pub fn has_any_mark(&self, row: usize) -> bool {
-        self.cells[row][1..].iter().any(|c| !c.trim().is_empty())
+        self.cells[row][1..=self.nq].iter().any(|c| !c.trim().is_empty())
     }
 
     pub fn is_below_pass(&self, row: usize) -> bool {
@@ -275,6 +432,8 @@ impl Grid {
 
     pub(super) fn ncols(&self) -> usize {
         1 + self.nq
+            + usize::from(!self.sections.is_empty())
+            + usize::from(self.group_col().is_some())
     }
 
     pub(super) fn advance(&mut self) {
@@ -296,12 +455,19 @@ impl Grid {
     }
 
     pub(super) fn type_char(&mut self, c: char) {
-        let cell = &mut self.cells[self.row][self.col];
-        if self.col == 0 {
+        let (row, col) = (self.row, self.col);
+        let is_mark = self.is_mark_col(col);
+        let is_group = self.group_col() == Some(col);
+        let cell = &mut self.cells[row][col];
+        if col == 0 {
             if cell.chars().count() < 20 && !c.is_control() {
                 cell.push(c);
             }
-        } else if cell.len() < 8 && (c.is_ascii_digit() || (c == '.' && !cell.contains('.'))) {
+        } else if is_mark {
+            if cell.len() < 8 && (c.is_ascii_digit() || (c == '.' && !cell.contains('.'))) {
+                cell.push(c);
+            }
+        } else if is_group && cell.chars().count() < 8 && !c.is_control() {
             cell.push(c);
         }
     }

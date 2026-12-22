@@ -1,5 +1,4 @@
-﻿use crate::db;
-use crate::db::BatchInfo;
+use crate::db;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::*;
 impl App {
@@ -9,7 +8,7 @@ impl App {
         group_id: i64,
         default_students: usize,
         has_roster: bool,
-        mut fields: [String; 5],
+        mut fields: [String; 8],
         mut focus: usize,
         _err: Option<String>,
     ) {
@@ -17,16 +16,16 @@ impl App {
         match key.code {
             KeyCode::Esc => {}
             KeyCode::Tab | KeyCode::Down => {
-                focus = (focus + 1) % 5;
+                focus = (focus + 1) % 8;
                 self.modal = Some(Modal::AddAssessment { group_id, default_students, has_roster, fields, focus, error: None });
             }
             KeyCode::BackTab | KeyCode::Up => {
-                focus = (focus + 4) % 5;
+                focus = (focus + 7) % 8;
                 self.modal = Some(Modal::AddAssessment { group_id, default_students, has_roster, fields, focus, error: None });
             }
             KeyCode::Backspace => {
-                if focus == 4 {
-                    fields[4].clear();
+                if matches!(focus, 2 | 5 | 6) {
+                    fields[focus].clear();
                 } else {
                     fields[focus].pop();
                 }
@@ -44,17 +43,30 @@ impl App {
                             f.push(c);
                         }
                     }
-                    1 | 2 => {
+                    1 => {
+                        if f.chars().count() < 40 {
+                            f.push(c);
+                        }
+                    }
+                    2 => match c {
+                        't' | 'T' => *f = "Theory".into(),
+                        'p' | 'P' => *f = "Practical".into(),
+                        ' ' => {
+                            *f = db::ExamType::parse(f).unwrap_or_default().toggle().label().into();
+                        }
+                        _ => {}
+                    },
+                    3 | 4 => {
                         if c.is_ascii_digit() && f.len() < 4 {
                             f.push(c);
                         }
                     }
-                    3 => {
+                    5 => {
                         if f.len() < 8 && (c.is_ascii_digit() || (c == '.' && !f.contains('.'))) {
                             f.push(c);
                         }
                     }
-                    _ => match c {
+                    6 => match c {
                         'y' | 'Y' => *f = "y".into(),
                         'n' | 'N' => f.clear(),
                         ' ' => {
@@ -66,11 +78,18 @@ impl App {
                         }
                         _ => {}
                     },
+                    _ => {
+                        if f.chars().count() < 120
+                            && (c.is_alphanumeric() || matches!(c, ' ' | ',' | '-' | '_' | '*'))
+                        {
+                            f.push(c);
+                        }
+                    },
                 }
                 self.modal = Some(Modal::AddAssessment { group_id, default_students, has_roster, fields, focus, error: None });
             }
             KeyCode::Enter => {
-                if focus < 4 && fields[0].trim().is_empty() {
+                if focus < 7 && fields[0].trim().is_empty() {
                     self.modal = Some(Modal::AddAssessment {
                         group_id,
                         default_students,
@@ -81,38 +100,44 @@ impl App {
                     });
                     return;
                 }
-                if focus < 4 {
+                if focus < 7 {
                     focus += 1;
                     self.modal = Some(Modal::AddAssessment { group_id, default_students, has_roster, fields, focus, error: None });
                     return;
                 }
                 let exam_name = fields[0].trim().to_string();
-                let questions = fields[1].trim().parse::<usize>().unwrap_or(0);
-                let students_override = if fields[2].trim().is_empty() {
+                let subject = fields[1].trim().to_string();
+                let exam_type = db::ExamType::parse(&fields[2]).unwrap_or_default();
+                let questions = fields[3].trim().parse::<usize>().unwrap_or(0);
+                let students_override = if fields[4].trim().is_empty() {
                     Ok(None)
                 } else {
-                    match fields[2].trim().parse::<usize>() {
+                    match fields[4].trim().parse::<usize>() {
                         Ok(n) if (1..=1000).contains(&n) => Ok(Some(n)),
                         _ => Err(()),
                     }
                 };
-                let weight_marks = if fields[3].trim().is_empty() {
+                let weight_marks = if fields[5].trim().is_empty() {
                     Ok(None)
                 } else {
-                    match fields[3].trim().parse::<f64>() {
+                    match fields[5].trim().parse::<f64>() {
                         Ok(v) if v > 0.0 && v.is_finite() => Ok(Some(v)),
                         _ => Err(()),
                     }
                 };
-                let want_per_q_max = fields[4] == "y";
+                let want_per_q_max = fields[6] == "y";
+                let sections = db::load_sections(&self.conn, group_id).unwrap_or_default();
+                let section_result = super::details::parse_section_field(fields[7].trim(), &sections);
                 let problem = if exam_name.is_empty() {
                     Some((0, "Enter an assessment name (e.g. Mid Sem, Practicals).".into()))
                 } else if !(1..=50).contains(&questions) {
-                    Some((1, "Questions must be between 1 and 50.".into()))
+                    Some((3, "Questions must be between 1 and 50.".into()))
                 } else if students_override.is_err() {
-                    Some((2, "Students must be 1–1000 or blank (uses batch roster).".into()))
+                    Some((4, "Students must be 1–1000 or blank (uses batch roster).".into()))
                 } else if weight_marks.is_err() {
-                    Some((3, "Weight/scale marks must be positive or blank.".into()))
+                    Some((5, "Weight/scale marks must be positive or blank.".into()))
+                } else if let Err(msg) = &section_result {
+                    Some((7, msg.clone()))
                 } else {
                     None
                 };
@@ -139,18 +164,41 @@ impl App {
                     weight_marks.unwrap_or(None),
                 ) {
                     Ok(id) => {
-                        if let Ok(Some((info, rows))) = db::load(&self.conn, id) {
-                            let roster = db::load_students(&self.conn, id).unwrap_or_default();
-                            let mut g = Grid::from_rows(&info, &rows, roster);
+                        if let Err(e) = db::set_exam_meta(&self.conn, id, &subject, exam_type) {
+                            return self.err(format!("Created assessment, but could not save its subject/type: {e}"));
+                        }
+                        let section_ids = section_result.unwrap_or_default();
+                        if !section_ids.is_empty() {
+                            if let Err(e) = db::set_exam_details(&self.conn, id, "", "", "", &section_ids) {
+                                let _ = db::delete(&self.conn, id);
+                                return self.err(format!("Could not save the section selection: {e}"));
+                            }
+                            match db::apply_section_selection(&self.conn, id, &section_ids) {
+                                Ok(Some(_)) => {}
+                                Ok(None) => {
+                                    let _ = db::delete(&self.conn, id);
+                                    return self.err("No students fall in the chosen sections.".into());
+                                }
+                                Err(e) => {
+                                    let _ = db::delete(&self.conn, id);
+                                    return self.err(format!("Could not limit the assessment to sections: {e}"));
+                                }
+                            }
+                        }
+                        if let Ok(Some(mut g)) = Grid::load(&self.conn, id) {
                             // If roll numbers are already pre-filled from batch, start cursor on Q1.
                             if g.cells.first().is_some_and(|r| !r[0].trim().is_empty()) {
                                 g.col = 1.min(g.ncols().saturating_sub(1));
                             }
                             self.grid = Some(g);
                             self.screen = Screen::Entry;
-                            self.status = Some((format!("Created assessment \"{exam_name}\" with shared roster."), true));
+                            let subj = if subject.is_empty() { String::new() } else { format!(" · {subject}") };
+                            self.status = Some((
+                                format!("Created {} assessment \"{exam_name}\"{subj} with shared roster.", exam_type.label()),
+                                true,
+                            ));
                             if want_per_q_max {
-                                self.open_max_modal();
+                                self.open_exam_settings(0);
                             }
                         }
                     }
@@ -158,103 +206,6 @@ impl App {
                 }
             }
             _ => self.modal = Some(Modal::AddAssessment { group_id, default_students, has_roster, fields, focus, error: None }),
-        }
-    }
-
-    pub(super) fn key_weight_modal(&mut self, key: KeyEvent, id: i64, mut buf: String, _err: Option<String>) {
-        match key.code {
-            KeyCode::Esc => {}
-            KeyCode::Backspace => {
-                buf.pop();
-                self.modal = Some(Modal::WeightInput(id, buf, None));
-            }
-            KeyCode::Delete => {
-                buf.clear();
-                self.modal = Some(Modal::WeightInput(id, buf, None));
-            }
-            KeyCode::Char(c)
-                if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && buf.len() < 8
-                    && (c.is_ascii_digit() || (c == '.' && !buf.contains('.'))) =>
-            {
-                buf.push(c);
-                self.modal = Some(Modal::WeightInput(id, buf, None));
-            }
-            KeyCode::Enter => {
-                let raw = buf.trim();
-                let val = if raw.is_empty() {
-                    None
-                } else {
-                    match raw.parse::<f64>() {
-                        Ok(v) if v > 0.0 && v.is_finite() => Some(v),
-                        _ => {
-                            self.modal = Some(Modal::WeightInput(
-                                id,
-                                buf,
-                                Some("Enter a positive number (or leave blank for raw total).".into()),
-                            ));
-                            return;
-                        }
-                    }
-                };
-                if let Err(e) = db::set_weight_marks(&self.conn, id, val) {
-                    return self.err(format!("Could not save weightage: {e}"));
-                }
-                if let Some(g) = self.grid.as_mut().filter(|g| g.id == Some(id)) {
-                    g.weight_marks = val;
-                }
-                if let Some(gid) = self.batch_hub.as_ref().map(|h| h.group.id) {
-                    if self.screen == Screen::Batch {
-                        self.open_batch(gid);
-                    }
-                }
-                self.status = Some((
-                    match val {
-                        Some(w) => format!("Assessment scaled to {} marks for consolidated total.", db::fmt(w)),
-                        None => "Cleared scaling (using raw total).".into(),
-                    },
-                    true,
-                ));
-            }
-            _ => self.modal = Some(Modal::WeightInput(id, buf, None)),
-        }
-    }
-
-    pub(super) fn key_rename_modal(&mut self, key: KeyEvent, id: i64, mut buf: String, _err: Option<String>) {
-        match key.code {
-            KeyCode::Esc => {}
-            KeyCode::Backspace => {
-                buf.pop();
-                self.modal = Some(Modal::RenameAssessment(id, buf, None));
-            }
-            KeyCode::Delete => {
-                buf.clear();
-                self.modal = Some(Modal::RenameAssessment(id, buf, None));
-            }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) && !c.is_control() && buf.chars().count() < 32 => {
-                buf.push(c);
-                self.modal = Some(Modal::RenameAssessment(id, buf, None));
-            }
-            KeyCode::Enter => {
-                let name = buf.trim().to_string();
-                if name.is_empty() {
-                    self.modal = Some(Modal::RenameAssessment(id, buf, Some("Assessment name cannot be empty.".into())));
-                    return;
-                }
-                if let Err(e) = db::rename_assessment(&self.conn, id, &name) {
-                    return self.err(format!("Could not rename assessment: {e}"));
-                }
-                if let Some(g) = self.grid.as_mut().filter(|g| g.id == Some(id)) {
-                    g.exam_name = name.clone();
-                }
-                if let Some(gid) = self.batch_hub.as_ref().map(|h| h.group.id) {
-                    if self.screen == Screen::Batch {
-                        self.open_batch(gid);
-                    }
-                }
-                self.status = Some((format!("Renamed assessment to \"{name}\"."), true));
-            }
-            _ => self.modal = Some(Modal::RenameAssessment(id, buf, None)),
         }
     }
 
@@ -289,13 +240,6 @@ impl App {
             .collect();
         let focus = g.col.saturating_sub(1).min(g.nq.saturating_sub(1));
         self.modal = Some(Modal::MaxMarks { target_id: None, fields, focus, error: None });
-    }
-
-    pub(super) fn open_max_modal_for(&mut self, a: &BatchInfo) {
-        let fields = (0..a.questions)
-            .map(|q| a.max_marks.get(q).copied().flatten().map(db::fmt).unwrap_or_default())
-            .collect();
-        self.modal = Some(Modal::MaxMarks { target_id: Some(a.id), fields, focus: 0, error: None });
     }
 
     pub(super) fn key_max_modal(
@@ -447,6 +391,244 @@ impl App {
                 ));
             }
             _ => self.modal = Some(Modal::CoMap { fields, focus, error: None }),
+        }
+    }
+
+    // ---- unified exam settings panel (max marks, weight, pass, CO map) ----
+
+    pub(super) fn open_exam_settings(&mut self, tab: usize) {
+        let Some(g) = self.grid.as_ref() else { return };
+        let max_fields = (0..g.nq)
+            .map(|q| g.max_for(q).map(db::fmt).unwrap_or_default())
+            .collect();
+        let co_fields = (0..g.nq)
+            .map(|q| g.co_for(q).unwrap_or("").to_string())
+            .collect();
+        let focus = g.col.saturating_sub(1).min(g.nq.saturating_sub(1));
+        self.modal = Some(Modal::ExamSettings(Box::new(ExamSettingsState {
+            tab,
+            max_fields,
+            co_fields,
+            weight: g.weight_marks.map(db::fmt).unwrap_or_default(),
+            pass: g.pass_marks.map(db::fmt).unwrap_or_default(),
+            focus,
+            error: None,
+        })));
+    }
+
+    pub(super) fn key_exam_settings(&mut self, key: KeyEvent, mut s: Box<ExamSettingsState>) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let nq = self.grid.as_ref().map(|g| g.nq).unwrap_or(0).max(1);
+        s.focus = s.focus.min(nq - 1);
+        let reopen = |this: &mut Self, s: Box<ExamSettingsState>| {
+            this.modal = Some(Modal::ExamSettings(s));
+        };
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Tab => {
+                if matches!(s.tab, 0 | 3) {
+                    s.focus = (s.focus + 1).min(nq - 1);
+                } else {
+                    s.tab = (s.tab + 1) % 4;
+                }
+                s.error = None;
+                reopen(self, s);
+            }
+            KeyCode::BackTab => {
+                if matches!(s.tab, 0 | 3) {
+                    s.focus = s.focus.saturating_sub(1);
+                } else {
+                    s.tab = (s.tab + 3) % 4;
+                }
+                s.error = None;
+                reopen(self, s);
+            }
+            KeyCode::Left => {
+                s.tab = (s.tab + 3) % 4;
+                s.error = None;
+                reopen(self, s);
+            }
+            KeyCode::Right => {
+                s.tab = (s.tab + 1) % 4;
+                s.error = None;
+                reopen(self, s);
+            }
+            KeyCode::Up => {
+                if matches!(s.tab, 0 | 3) {
+                    s.focus = s.focus.saturating_sub(1);
+                }
+                reopen(self, s);
+            }
+            KeyCode::Down => {
+                if matches!(s.tab, 0 | 3) {
+                    s.focus = (s.focus + 1).min(nq - 1);
+                }
+                reopen(self, s);
+            }
+            KeyCode::PageUp => {
+                if matches!(s.tab, 0 | 3) {
+                    s.focus = s.focus.saturating_sub(5);
+                }
+                reopen(self, s);
+            }
+            KeyCode::PageDown => {
+                if matches!(s.tab, 0 | 3) {
+                    s.focus = (s.focus + 5).min(nq - 1);
+                }
+                reopen(self, s);
+            }
+            KeyCode::Backspace | KeyCode::Delete => {
+                let clear = key.code == KeyCode::Delete;
+                match s.tab {
+                    0 => {
+                        if clear {
+                            s.max_fields[s.focus].clear();
+                        } else {
+                            s.max_fields[s.focus].pop();
+                        }
+                    }
+                    1 => {
+                        if clear {
+                            s.weight.clear();
+                        } else {
+                            s.weight.pop();
+                        }
+                    }
+                    2 => {
+                        if clear {
+                            s.pass.clear();
+                        } else {
+                            s.pass.pop();
+                        }
+                    }
+                    _ => {
+                        if clear {
+                            s.co_fields[s.focus].clear();
+                        } else {
+                            s.co_fields[s.focus].pop();
+                        }
+                    }
+                }
+                s.error = None;
+                reopen(self, s);
+            }
+            KeyCode::Char(c) if ctrl && s.tab == 3 && (c == 'a' || c == 'A') => {
+                let val = s.co_fields[s.focus].clone();
+                for f in s.co_fields.iter_mut() {
+                    *f = val.clone();
+                }
+                reopen(self, s);
+            }
+            KeyCode::Char(c) if !ctrl && !c.is_control() => {
+                match s.tab {
+                    0 => {
+                        let f = &mut s.max_fields[s.focus];
+                        if f.len() < 8 && (c.is_ascii_digit() || (c == '.' && !f.contains('.'))) {
+                            f.push(c);
+                        }
+                    }
+                    1 => {
+                        if s.weight.len() < 8 && (c.is_ascii_digit() || (c == '.' && !s.weight.contains('.'))) {
+                            s.weight.push(c);
+                        }
+                    }
+                    2 => {
+                        if s.pass.len() < 8 && (c.is_ascii_digit() || (c == '.' && !s.pass.contains('.'))) {
+                            s.pass.push(c);
+                        }
+                    }
+                    _ => {
+                        let f = &mut s.co_fields[s.focus];
+                        if f.len() < 10 && (c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                            f.push(c.to_ascii_uppercase());
+                        }
+                    }
+                }
+                s.error = None;
+                reopen(self, s);
+            }
+            KeyCode::Enter => {
+                let mut max_vals = Vec::with_capacity(s.max_fields.len());
+                for (q, raw) in s.max_fields.iter().enumerate() {
+                    let t = raw.trim();
+                    if t.is_empty() {
+                        max_vals.push(None);
+                    } else {
+                        match t.parse::<f64>() {
+                            Ok(v) if v > 0.0 && v.is_finite() => max_vals.push(Some(v)),
+                            _ => {
+                                s.tab = 0;
+                                s.focus = q;
+                                s.error = Some(format!("Q{}: enter a positive number or leave blank.", q + 1));
+                                reopen(self, s);
+                                return;
+                            }
+                        }
+                    }
+                }
+                let mut co_vals = Vec::with_capacity(s.co_fields.len());
+                for (q, raw) in s.co_fields.iter().enumerate() {
+                    match db::normalize_co(raw) {
+                        Ok(v) => co_vals.push(v),
+                        Err(msg) => {
+                            s.tab = 3;
+                            s.focus = q;
+                            s.error = Some(format!("Q{}: {msg}", q + 1));
+                            reopen(self, s);
+                            return;
+                        }
+                    }
+                }
+                let weight_val = if s.weight.trim().is_empty() {
+                    None
+                } else {
+                    match s.weight.trim().parse::<f64>() {
+                        Ok(v) if v > 0.0 && v.is_finite() => Some(v),
+                        _ => {
+                            s.tab = 1;
+                            s.error = Some("Weight must be a positive number or blank.".into());
+                            reopen(self, s);
+                            return;
+                        }
+                    }
+                };
+                let pass_val = if s.pass.trim().is_empty() {
+                    None
+                } else {
+                    match s.pass.trim().parse::<f64>() {
+                        Ok(v) if v >= 0.0 && v.is_finite() => Some(v),
+                        _ => {
+                            s.tab = 2;
+                            s.error = Some("Pass mark must be a non-negative number or blank.".into());
+                            reopen(self, s);
+                            return;
+                        }
+                    }
+                };
+                if let Some(g) = self.grid.as_mut() {
+                    if let Some(id) = g.id {
+                        if let Err(e) = db::set_max_marks(&self.conn, id, &max_vals) {
+                            return self.err(format!("Could not save max marks: {e}"));
+                        }
+                        if let Err(e) = db::set_co_map(&self.conn, id, &co_vals) {
+                            return self.err(format!("Could not save CO mapping: {e}"));
+                        }
+                        if let Err(e) = db::set_weight_marks(&self.conn, id, weight_val) {
+                            return self.err(format!("Could not save weight: {e}"));
+                        }
+                        if let Err(e) = db::set_pass_marks(&self.conn, id, pass_val) {
+                            return self.err(format!("Could not save pass mark: {e}"));
+                        }
+                    }
+                    g.max_marks = max_vals;
+                    g.co_map = co_vals;
+                    g.weight_marks = weight_val;
+                    g.pass_marks = pass_val;
+                }
+                self.modal = None;
+                self.status = Some(("Saved exam settings (max, weight, pass, CO map).".into(), true));
+            }
+            _ => reopen(self, s),
         }
     }
 

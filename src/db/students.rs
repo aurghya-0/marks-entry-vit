@@ -1,8 +1,9 @@
 use rusqlite::{params, Connection};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use super::model::StudentInfo;
+use super::model::{decode_ids, StudentInfo};
+use super::sections::load_sections;
 
 pub fn parse_students_csv(path_input: &str) -> Result<Vec<StudentInfo>, String> {
     let trimmed = path_input.trim().trim_matches(|c| c == '"' || c == '\'').trim();
@@ -96,23 +97,26 @@ pub fn import_group_students(conn: &Connection, group_id: i64, students: &[Stude
     import_students_impl(conn, group_id, None, students)
 }
 
+/// Merges the incoming roster into the stored one by roll number (never dropping
+/// students), keeps sections/project groups (stored by roll), and fills blank
+/// assessments with the merged roster (respecting each exam's section selection).
 fn import_students_impl(
     conn: &Connection,
     group_id: i64,
     fallback_batch_id: Option<i64>,
     students: &[StudentInfo],
 ) -> rusqlite::Result<bool> {
-    let assessments: Vec<(i64, usize)> = if group_id > 0 {
-        let mut stmt = conn.prepare("SELECT id, num_questions FROM batches WHERE group_id = ?1 ORDER BY id")?;
-        let rows = stmt
-            .query_map([group_id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
+    let assessments: Vec<(i64, usize, String)> = if group_id > 0 {
+        conn.prepare("SELECT id, num_questions, section_ids FROM batches WHERE group_id = ?1 ORDER BY id")?
+            .query_map([group_id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?)))?
+            .collect::<Result<_, _>>()?
     } else if let Some(bid) = fallback_batch_id {
-        let nq: usize = conn.query_row("SELECT num_questions FROM batches WHERE id = ?1", [bid], |r| {
-            Ok(r.get::<_, i64>(0)? as usize)
-        })?;
-        vec![(bid, nq)]
+        let (nq, sec): (i64, String) = conn.query_row(
+            "SELECT num_questions, section_ids FROM batches WHERE id = ?1",
+            [bid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        vec![(bid, nq as usize, sec)]
     } else {
         Vec::new()
     };
@@ -120,6 +124,47 @@ fn import_students_impl(
 
     let tx = conn.unchecked_transaction()?;
     let has_metadata = students.iter().any(|s| !s.prn.is_empty() || !s.name.is_empty());
+
+    // Merge the incoming roster into the stored one, preserving stored order.
+    let mut merged: Vec<StudentInfo> = if group_id > 0 {
+        tx.prepare("SELECT prn, name, roll_number FROM students WHERE group_id = ?1 ORDER BY row_idx, id")?
+            .query_map([group_id], |r| {
+                Ok(StudentInfo { prn: r.get(0)?, name: r.get(1)?, roll_number: r.get(2)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    } else if anchor_id > 0 {
+        tx.prepare("SELECT prn, name, roll_number FROM students WHERE batch_id = ?1 ORDER BY row_idx, id")?
+            .query_map([anchor_id], |r| {
+                Ok(StudentInfo { prn: r.get(0)?, name: r.get(1)?, roll_number: r.get(2)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
+    let mut index: HashMap<String, usize> = merged
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.roll_number.trim().to_ascii_lowercase(), i))
+        .filter(|(k, _)| !k.is_empty())
+        .collect();
+    for s in students {
+        let key = s.roll_number.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(&i) = index.get(&key) {
+            if !s.prn.trim().is_empty() {
+                merged[i].prn = s.prn.clone();
+            }
+            if !s.name.trim().is_empty() {
+                merged[i].name = s.name.clone();
+            }
+        } else {
+            index.insert(key, merged.len());
+            merged.push(s.clone());
+        }
+    }
+
     if has_metadata && anchor_id > 0 {
         if group_id > 0 {
             tx.execute("DELETE FROM students WHERE group_id = ?1", [group_id])?;
@@ -127,39 +172,56 @@ fn import_students_impl(
             tx.execute("DELETE FROM students WHERE batch_id = ?1", [anchor_id])?;
         }
         let mut ins = tx.prepare(
-            "INSERT INTO students (batch_id, group_id, row_idx, prn, name, roll_number) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO students (batch_id, group_id, row_idx, prn, name, roll_number)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
-        for (ri, s) in students.iter().enumerate() {
+        for (ri, s) in merged.iter().enumerate() {
             ins.execute(params![anchor_id, group_id, ri as i64, s.prn, s.name, s.roll_number])?;
         }
     }
 
+    let sections = if group_id > 0 { load_sections(&tx, group_id)? } else { Vec::new() };
     let mut any_prefilled = false;
-    if !students.is_empty() {
-        for (bid, nq) in assessments {
+    if !merged.is_empty() {
+        for (bid, nq, sec_raw) in assessments {
             let has_entries: bool = tx
                 .prepare(
-                    "SELECT 1 FROM marks WHERE batch_id = ?1 AND (student_id != '' OR marks IS NOT NULL OR absent != 0) LIMIT 1",
+                    "SELECT 1 FROM marks WHERE batch_id = ?1 AND (marks IS NOT NULL OR absent != 0) LIMIT 1",
                 )?
                 .exists([bid])?;
-            if !has_entries {
-                tx.execute("DELETE FROM marks WHERE batch_id = ?1", [bid])?;
-                {
-                    let mut ins = tx.prepare(
-                        "INSERT INTO marks (batch_id, row_idx, student_id, question, marks) VALUES (?1, ?2, ?3, ?4, NULL)",
-                    )?;
-                    for (ri, s) in students.iter().enumerate() {
-                        for q in 1..=nq {
-                            ins.execute(params![bid, ri as i64, s.roll_number, q as i64])?;
-                        }
+            if has_entries {
+                continue;
+            }
+            let ids = decode_ids(&sec_raw);
+            let desired: Vec<&StudentInfo> = merged
+                .iter()
+                .filter(|s| {
+                    ids.is_empty()
+                        || sections
+                            .iter()
+                            .filter(|x| ids.contains(&x.id))
+                            .any(|x| x.contains(&s.roll_number))
+                })
+                .collect();
+            if desired.is_empty() {
+                continue;
+            }
+            tx.execute("DELETE FROM marks WHERE batch_id = ?1", [bid])?;
+            {
+                let mut ins = tx.prepare(
+                    "INSERT INTO marks (batch_id, row_idx, student_id, question, marks) VALUES (?1, ?2, ?3, ?4, NULL)",
+                )?;
+                for (ri, s) in desired.iter().enumerate() {
+                    for q in 1..=nq {
+                        ins.execute(params![bid, ri as i64, s.roll_number, q as i64])?;
                     }
                 }
-                tx.execute(
-                    "UPDATE batches SET num_students = ?1 WHERE id = ?2",
-                    params![students.len() as i64, bid],
-                )?;
-                any_prefilled = true;
             }
+            tx.execute(
+                "UPDATE batches SET num_students = ?1 WHERE id = ?2",
+                params![desired.len() as i64, bid],
+            )?;
+            any_prefilled = true;
         }
     }
 
@@ -167,3 +229,118 @@ fn import_students_impl(
     Ok(any_prefilled)
 }
 
+/// Adds one student to the shared roster and appends a blank row to every
+/// assessment whose section selection covers them.
+pub fn add_student(conn: &Connection, group_id: i64, student: &StudentInfo) -> rusqlite::Result<()> {
+    let roll = student.roll_number.trim();
+    if roll.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    let anchor: i64 = tx
+        .query_row("SELECT COALESCE(MIN(id), 0) FROM batches WHERE group_id = ?1", [group_id], |r| r.get(0))
+        .unwrap_or(0);
+    let next: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(row_idx), -1) + 1 FROM students WHERE group_id = ?1",
+            [group_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    tx.execute(
+        "INSERT INTO students (batch_id, group_id, row_idx, prn, name, roll_number)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![anchor, group_id, next, student.prn.trim(), student.name.trim(), roll],
+    )?;
+
+    let assessments: Vec<(i64, usize, String)> = tx
+        .prepare("SELECT id, num_questions, section_ids FROM batches WHERE group_id = ?1 ORDER BY id")?
+        .query_map([group_id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let sections = load_sections(&tx, group_id)?;
+    for (bid, nq, sec_raw) in assessments {
+        let ids = decode_ids(&sec_raw);
+        if !ids.is_empty()
+            && !sections
+                .iter()
+                .filter(|s| ids.contains(&s.id))
+                .any(|s| s.contains(roll))
+        {
+            continue;
+        }
+        let exists: bool = tx
+            .prepare("SELECT 1 FROM marks WHERE batch_id = ?1 AND lower(student_id) = lower(?2) LIMIT 1")?
+            .exists(params![bid, roll])?;
+        if exists {
+            continue;
+        }
+        let row: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(row_idx), -1) + 1 FROM marks WHERE batch_id = ?1",
+                [bid],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        {
+            let mut ins = tx.prepare(
+                "INSERT INTO marks (batch_id, row_idx, student_id, question, marks) VALUES (?1, ?2, ?3, ?4, NULL)",
+            )?;
+            for q in 1..=nq {
+                ins.execute(params![bid, row, roll, q as i64])?;
+            }
+        }
+        tx.execute("UPDATE batches SET num_students = num_students + 1 WHERE id = ?1", [bid])?;
+    }
+    tx.commit()
+}
+
+/// Updates the PRN/name of an existing student (the roll number is the key).
+pub fn update_student(conn: &Connection, group_id: i64, roll: &str, prn: &str, name: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE students SET prn = ?1, name = ?2 WHERE group_id = ?3 AND lower(roll_number) = lower(?4)",
+        params![prn.trim(), name.trim(), group_id, roll.trim()],
+    )?;
+    Ok(())
+}
+
+/// Removes a student, their marks rows in every assessment, and their project group.
+pub fn remove_student(conn: &Connection, group_id: i64, roll: &str) -> rusqlite::Result<()> {
+    let roll = roll.trim();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM students WHERE group_id = ?1 AND lower(roll_number) = lower(?2)",
+        params![group_id, roll],
+    )?;
+    tx.execute(
+        "DELETE FROM student_project_groups WHERE group_id = ?1 AND roll_key = lower(?2)",
+        params![group_id, roll],
+    )?;
+    let assessments: Vec<i64> = tx
+        .prepare("SELECT id FROM batches WHERE group_id = ?1")?
+        .query_map([group_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for bid in assessments {
+        tx.execute(
+            "DELETE FROM marks WHERE batch_id = ?1 AND lower(student_id) = lower(?2)",
+            params![bid, roll],
+        )?;
+        // Compact row indices so no ghost rows remain, then resync the count.
+        let rows: Vec<i64> = tx
+            .prepare("SELECT DISTINCT row_idx FROM marks WHERE batch_id = ?1 ORDER BY row_idx")?
+            .query_map([bid], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for (new, old) in rows.iter().enumerate() {
+            if new as i64 != *old {
+                tx.execute(
+                    "UPDATE marks SET row_idx = ?1 WHERE batch_id = ?2 AND row_idx = ?3",
+                    params![new as i64, bid, old],
+                )?;
+            }
+        }
+        tx.execute(
+            "UPDATE batches SET num_students = ?1 WHERE id = ?2",
+            params![rows.len() as i64, bid],
+        )?;
+    }
+    tx.commit()
+}

@@ -1,4 +1,4 @@
-﻿use crate::db;
+use crate::db;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::*;
 impl App {
@@ -159,28 +159,26 @@ impl App {
                     if let Err(e) = db::import_students(&self.conn, id, &roster) {
                         return self.err(format!("Created batch, but roster import failed: {e}"));
                     }
-                    if let Ok(Some((info, rows))) = db::load(&self.conn, id) {
-                        let stored_roster = db::load_students(&self.conn, id).unwrap_or_default();
-                        let mut g = Grid::from_rows(&info, &rows, stored_roster);
+                    if let Ok(Some(mut g)) = Grid::load(&self.conn, id) {
                         g.col = 1.min(g.ncols().saturating_sub(1));
+                        let student_count = g.cells.len();
                         self.grid = Some(g);
                         self.screen = Screen::Entry;
-                        self.status = Some((format!("Pre-filled {} roll numbers from file.", info.students), true));
+                        self.status = Some((format!("Pre-filled {student_count} roll numbers from file."), true));
                         if want_per_q_max {
-                            self.open_max_modal();
+                            self.open_exam_settings(0);
                         }
                         return;
                     }
                 }
-                if let Ok(Some((info, rows))) = db::load(&self.conn, id) {
-                    let stored_roster = db::load_students(&self.conn, id).unwrap_or_default();
-                    self.grid = Some(Grid::from_rows(&info, &rows, stored_roster));
+                if let Ok(Some(g)) = Grid::load(&self.conn, id) {
+                    self.grid = Some(g);
                 } else {
                     self.grid = Some(Grid::new(id, name, questions, students, pass_marks, max_marks));
                 }
                 self.screen = Screen::Entry;
                 if want_per_q_max {
-                    self.open_max_modal();
+                    self.open_exam_settings(0);
                 }
             }
             Err(e) => self.err(format!("Could not create the batch: {e}")),
@@ -199,7 +197,7 @@ impl App {
                 g.flush_cell_edit();
             }
             self.commit_current();
-            self.open_max_modal();
+            self.open_exam_settings(0);
             return;
         }
         if ctrl && key.code == KeyCode::Char('o') {
@@ -207,12 +205,20 @@ impl App {
                 g.flush_cell_edit();
             }
             self.commit_current();
-            self.open_co_modal();
+            self.open_exam_settings(3);
+            return;
+        }
+        if ctrl && key.code == KeyCode::Char('g') {
+            if let Some(g) = self.grid.as_mut() {
+                g.flush_cell_edit();
+            }
+            self.commit_current();
+            self.open_group_mark();
             return;
         }
         // In a marks cell: `A` marks the student absent; typing or deleting on an absent row clears that.
         if let Some(g) = self.grid.as_ref() {
-            if g.col >= 1 {
+            if g.is_mark_col(g.col) {
                 match key.code {
                     KeyCode::Char('a' | 'A') if !ctrl => return self.mark_absent(),
                     KeyCode::Backspace | KeyCode::Delete if g.is_absent(g.row) => {
@@ -245,7 +251,7 @@ impl App {
                 return;
             }
         }
-        if navigates && g.col >= 1 {
+        if navigates && g.is_mark_col(g.col) {
             let q = g.col - 1;
             if g.is_over_max(g.row, q) {
                 let max = g.max_for(q).unwrap_or(0.0);
@@ -291,6 +297,12 @@ impl App {
             KeyCode::PageDown => g.row = (g.row + g.page).min(g.cells.len() - 1),
             KeyCode::Home => g.col = 0,
             KeyCode::End => g.col = g.ncols() - 1,
+            KeyCode::Char('[') => {
+                g.jump_section(-1);
+            }
+            KeyCode::Char(']') => {
+                g.jump_section(1);
+            }
             KeyCode::Tab | KeyCode::Enter => g.advance(),
             KeyCode::BackTab => g.retreat(),
             KeyCode::Backspace => {
@@ -432,7 +444,7 @@ impl App {
     pub(super) fn set_absent(&mut self, row: usize, absent: bool) {
         let Some(g) = self.grid.as_mut() else { return };
         g.flush_cell_edit();
-        let prev_marks = g.cells[row][1..].to_vec();
+        let prev_marks = g.cells[row][1..=g.nq].to_vec();
         let was_absent = g.is_absent(row);
         if was_absent != absent {
             g.push_undo(UndoOp::Absent { row, prev_marks, was_absent });
@@ -449,23 +461,65 @@ impl App {
 
     /// Writes one cell to the database (a roll number that repeats another row is skipped).
     pub(super) fn commit_cell(&mut self, row: usize, col: usize) {
-        let Some(g) = self.grid.as_ref() else { return };
-        let Some(id) = g.id else { return };
-        if row >= g.cells.len() || col >= g.ncols() {
-            return;
-        }
-        let text = g.cells[row][col].trim().to_string();
-        let res = if col == 0 {
-            if g.duplicate_of(row).is_some() {
+        let (res, group_col, roll) = {
+            let Some(g) = self.grid.as_ref() else { return };
+            let Some(id) = g.id else { return };
+            if row >= g.cells.len() || col >= g.ncols() {
                 return;
             }
-            db::set_roll(&self.conn, id, row, &text)
-        } else {
-            let v = text.parse::<f64>().ok().filter(|v| *v >= 0.0 && v.is_finite());
-            db::set_mark(&self.conn, id, row, col, v)
+            let text = g.cells[row][col].trim().to_string();
+            let group_col = g.group_col();
+            let roll = g.cells[row][0].clone();
+            let res = if col == 0 {
+                if g.duplicate_of(row).is_some() {
+                    return;
+                }
+                db::set_roll(&self.conn, id, row, &text)
+            } else if g.is_mark_col(col) {
+                let v = text.parse::<f64>().ok().filter(|v| *v >= 0.0 && v.is_finite());
+                db::set_mark(&self.conn, id, row, col, v)
+            } else if Some(col) == group_col {
+                match g.group_id {
+                    Some(gid) => db::set_student_group(&self.conn, gid, &roll, &text),
+                    None => Ok(()),
+                }
+            } else {
+                Ok(())
+            };
+            (res, group_col, roll)
         };
         if let Err(e) = res {
-            self.err(format!("Could not save to the database: {e}"));
+            return self.err(format!("Could not save to the database: {e}"));
+        }
+        if Some(col) == group_col {
+            let key = roll.trim().to_ascii_lowercase();
+            if key.is_empty() {
+                return;
+            }
+            let text = self
+                .grid
+                .as_ref()
+                .and_then(|g| g.cells.get(row)?.get(col))
+                .map(|s| s.trim().to_ascii_uppercase())
+                .unwrap_or_default();
+            if let Some(g) = self.grid.as_mut() {
+                if text.is_empty() {
+                    g.student_groups.remove(&key);
+                } else {
+                    g.student_groups.insert(key, text.clone());
+                }
+            }
+            let unknown = !text.is_empty()
+                && self
+                    .grid
+                    .as_ref()
+                    .is_some_and(|g| !g.project_groups.iter().any(|p| p.number == text));
+            if unknown {
+                self.status = Some((
+                    format!("Group {text} has no project title yet. Add it with u in the Batch Hub."),
+                    false,
+                ));
+            }
         }
     }
 
@@ -563,6 +617,124 @@ impl App {
                 self.view_sort = None;
                 self.open_menu();
             }
+        }
+    }
+
+    // ---- group marks ----
+
+    /// Opens the "common mark for a project group" prompt for the current question cell.
+    pub(super) fn open_group_mark(&mut self) {
+        let Some(g) = self.grid.as_ref() else { return };
+        if !g.is_mark_col(g.col) {
+            self.status = Some(("Put the cursor on a marks cell first.".into(), false));
+            return;
+        }
+        let Some(number) = g.group_for_row(g.row) else {
+            self.status = Some((
+                "This student is not in a project group. Type a group number in the Group column first.".into(),
+                false,
+            ));
+            return;
+        };
+        let value = g.cells[g.row][g.col].clone();
+        self.modal = Some(Modal::GroupMark {
+            group_number: number.to_string(),
+            question: g.col,
+            value,
+            error: None,
+        });
+    }
+
+    pub(super) fn key_group_mark(
+        &mut self,
+        key: KeyEvent,
+        group_number: String,
+        question: usize,
+        mut value: String,
+        _err: Option<String>,
+    ) {
+        let reopen = |this: &mut Self, value: String, error: Option<String>| {
+            this.modal = Some(Modal::GroupMark {
+                group_number: group_number.clone(),
+                question,
+                value,
+                error,
+            });
+        };
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Backspace => {
+                value.pop();
+                reopen(self, value, None);
+            }
+            KeyCode::Delete => {
+                value.clear();
+                reopen(self, value, None);
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && value.len() < 8
+                    && (c.is_ascii_digit() || (c == '.' && !value.contains('.'))) =>
+            {
+                value.push(c);
+                reopen(self, value, None);
+            }
+            KeyCode::Enter => {
+                let parsed = if value.trim().is_empty() {
+                    Ok(None)
+                } else {
+                    value
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| *v >= 0.0 && v.is_finite())
+                        .map(Some)
+                        .ok_or(())
+                };
+                let Ok(marks) = parsed else {
+                    reopen(self, value, Some("Enter a non-negative number, or leave blank to clear.".into()));
+                    return;
+                };
+                let Some(g) = self.grid.as_ref() else { return };
+                let id = g.id;
+                let rows: Vec<usize> = (0..g.cells.len())
+                    .filter(|&ri| !g.is_absent(ri) && g.group_for_row(ri) == Some(group_number.as_str()))
+                    .collect();
+                if rows.is_empty() {
+                    self.status = Some((format!("No non-absent students in group {group_number}."), false));
+                    return;
+                }
+                if let Some(id) = id {
+                    for &ri in &rows {
+                        if let Err(e) = db::set_mark(&self.conn, id, ri, question, marks) {
+                            self.err(format!("Could not save the group mark: {e}"));
+                            return;
+                        }
+                    }
+                }
+                if let Some(g) = self.grid.as_mut() {
+                    let shown = marks.map(db::fmt).unwrap_or_default();
+                    for &ri in &rows {
+                        let prev = g.cells[ri][question].clone();
+                        if prev != shown {
+                            g.push_undo(UndoOp::Cell { row: ri, col: question, prev });
+                            g.cells[ri][question] = shown.clone();
+                        }
+                    }
+                }
+                self.status = Some((
+                    match marks {
+                        Some(m) => format!(
+                            "Q{question} = {} for {} student(s) in group {group_number}. Adjust individuals in the grid.",
+                            db::fmt(m),
+                            rows.len()
+                        ),
+                        None => format!("Cleared Q{question} for {} student(s) in group {group_number}.", rows.len()),
+                    },
+                    true,
+                ));
+            }
+            _ => reopen(self, value, None),
         }
     }
 }

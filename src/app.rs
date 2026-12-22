@@ -1,20 +1,25 @@
 ﻿mod analysis;
 mod attainment;
 mod batches;
+mod details;
 mod entry;
 mod export;
 mod grid;
 mod model;
 mod modals;
+mod palette;
 mod query;
+mod sections;
 mod sort;
 mod stats;
+mod students;
+mod subjects;
 #[cfg(test)]
 mod tests;
 
 pub use analysis::{compute_batch_co_report, AttainMode, BatchHubState, ConsolidatedState};
 pub use grid::{CoReport, Grid, GridHit};
-pub use model::{Action, ExportAction, ExportItem, Modal, Screen, Setup, StatsSource, UndoOp, ABSENT};
+pub use model::{Action, DetailsEdit, ExamSettingsState, ExportAction, ExportItem, Modal, PaletteCommand, Screen, Setup, StatsSource, UndoOp, ABSENT};
 pub use query::{QuerySort, QueryState, StudentViewState};
 pub use sort::{SortDir, SortField, SortOrder};
 
@@ -39,6 +44,8 @@ pub struct App {
     pub attain_mode: AttainMode,
     pub view_sort: Option<SortOrder>,
     pub attain_sel: usize,
+    /// Inline exam-info editor on the assessment screen.
+    pub details: Option<DetailsEdit>,
     pub query: QueryState,
     pub student_view: StudentViewState,
     pub stats_source: StatsSource,
@@ -64,6 +71,7 @@ impl App {
             attain_mode: AttainMode::Assessment,
             view_sort: None,
             attain_sel: 0,
+            details: None,
             query: QueryState::default(),
             student_view: StudentViewState { return_to: Screen::Menu, ..Default::default() },
             stats_source: StatsSource::default(),
@@ -111,8 +119,43 @@ impl App {
                 Modal::AddAssessment { group_id, default_students, has_roster, fields, focus, error } => {
                     self.key_add_assessment_modal(key, group_id, default_students, has_roster, fields, focus, error)
                 }
-                Modal::WeightInput(id, buf, err) => self.key_weight_modal(key, id, buf, err),
-                Modal::RenameAssessment(id, buf, err) => self.key_rename_modal(key, id, buf, err),
+                Modal::ExamSettings(state) => self.key_exam_settings(key, state),
+                Modal::SectionList { group_id, batch_name, sections, counts, overlaps, sel } => {
+                    self.key_section_list(key, group_id, batch_name, sections, counts, overlaps, sel)
+                }
+                Modal::SectionInput { group_id, batch_name, edit_id, fields, focus, error } => {
+                    self.key_section_input(key, group_id, batch_name, edit_id, fields, focus, error)
+                }
+                Modal::SubjectList { group_id, batch_name, subjects, sel } => {
+                    self.key_subject_list(key, group_id, batch_name, subjects, sel)
+                }
+                Modal::SubjectInput { group_id, batch_name, edit_id, fields, focus, error } => {
+                    self.key_subject_input(key, group_id, batch_name, edit_id, fields, focus, error)
+                }
+                Modal::ProjectGroupList { group_id, batch_name, groups, sel } => {
+                    self.key_project_group_list(key, group_id, batch_name, groups, sel)
+                }
+                Modal::ProjectGroupInput { group_id, batch_name, edit_number, fields, focus, error } => {
+                    self.key_project_group_input(key, group_id, batch_name, edit_number, fields, focus, error)
+                }
+                Modal::ManageMenu { group_id, batch_name, sel } => {
+                    self.key_manage_menu(key, group_id, batch_name, sel)
+                }
+                Modal::StudentList { group_id, batch_name, students, sel } => {
+                    self.key_student_list(key, group_id, batch_name, students, sel)
+                }
+                Modal::StudentInput { group_id, batch_name, edit_roll, fields, focus, error } => {
+                    self.key_student_input(key, group_id, batch_name, edit_roll, fields, focus, error)
+                }
+                Modal::CommandPalette { input, sel, commands, filtered } => {
+                    self.key_palette(key, input, sel, commands, filtered)
+                }
+                Modal::GroupAssign { group_id, batch_name, group_number, students, current, marked, sel } => {
+                    self.key_group_assign(key, group_id, batch_name, group_number, students, current, marked, sel)
+                }
+                Modal::GroupMark { group_number, question, value, error } => {
+                    self.key_group_mark(key, group_number, question, value, error)
+                }
                 Modal::AckForm { group_id, batch_name, fields, focus, error } => {
                     self.key_ack_form_modal(key, group_id, batch_name, fields, focus, error)
                 }
@@ -123,6 +166,14 @@ impl App {
                     self.key_ff876_identifiers_modal(key, group_id, batch_name, meta, options, focus)
                 }
             }
+            return;
+        }
+        if self.details.is_some() {
+            self.key_details_inline(key);
+            return;
+        }
+        if self.palette_trigger(key.code) {
+            self.open_palette();
             return;
         }
         match self.screen {
@@ -142,6 +193,9 @@ impl App {
 
     /// Mouse wheel scrolls the active list/grid; a left click selects a cell in the marks grid.
     pub fn on_mouse(&mut self, mouse: MouseEvent) {
+        if self.details.is_some() {
+            return;
+        }
         match mouse.kind {
             MouseEventKind::ScrollUp => self.scroll(-1),
             MouseEventKind::ScrollDown => self.scroll(1),
@@ -162,6 +216,8 @@ impl App {
                 Modal::ExportMenu { sel, items, .. } => *sel = step(*sel, delta, items.len()),
                 Modal::AckIdChoice { sel, .. } => *sel = step(*sel, delta, 4),
                 Modal::Ff876Identifiers { focus, .. } => *focus = step(*focus, delta, 2),
+                Modal::SectionList { sel, sections, .. } => *sel = step(*sel, delta, sections.len()),
+                Modal::ProjectGroupList { sel, groups, .. } => *sel = step(*sel, delta, groups.len()),
                 _ => {}
             }
             return;
@@ -174,8 +230,7 @@ impl App {
             }
             Screen::Batch => {
                 if let Some(hub) = self.batch_hub.as_mut() {
-                    let sel = hub.table_state.selected().unwrap_or(0);
-                    hub.table_state.select(Some(step(sel, delta, hub.assessments.len())));
+                    hub.move_selection(delta);
                 }
             }
             Screen::View | Screen::Entry => {
@@ -269,6 +324,62 @@ impl App {
                 }
                 Err(e) => self.err(format!("Could not delete batch: {e}")),
             },
+            Action::DeleteSection { group_id, batch_name, id } => {
+                match db::delete_section(&self.conn, id) {
+                    Ok(()) => {
+                        if let Some(g) = self.grid.as_mut().filter(|g| g.group_id == Some(group_id)) {
+                            g.reload_meta(&self.conn);
+                        }
+                        self.refresh_batch_hub(group_id);
+                        self.open_section_list(group_id, batch_name);
+                    }
+                    Err(e) => self.err(format!("Could not delete section: {e}")),
+                }
+            }
+            Action::DeleteProjectGroup { group_id, batch_name, number } => {
+                match db::delete_project_group(&self.conn, group_id, &number) {
+                    Ok(()) => {
+                        if let Some(g) = self.grid.as_mut().filter(|g| g.group_id == Some(group_id)) {
+                            g.reload_meta(&self.conn);
+                        }
+                        self.refresh_batch_hub(group_id);
+                        self.open_project_group_list(group_id, batch_name);
+                    }
+                    Err(e) => self.err(format!("Could not delete project group: {e}")),
+                }
+            }
+            Action::DeleteSubject { group_id, batch_name, id } => {
+                match db::delete_subject(&self.conn, id) {
+                    Ok(()) => {
+                        self.refresh_batch_hub(group_id);
+                        self.open_subject_list(group_id, batch_name);
+                    }
+                    Err(e) => self.err(format!("Could not delete subject: {e}")),
+                }
+            }
+            Action::DeleteStudent { group_id, batch_name, roll } => {
+                match db::remove_student(&self.conn, group_id, &roll) {
+                    Ok(()) => {
+                        self.refresh_batch_hub(group_id);
+                        self.open_student_list(group_id, batch_name);
+                    }
+                    Err(e) => self.err(format!("Could not delete student: {e}")),
+                }
+            }
+            Action::ApplyExamDetails { batch_id, group_id, return_to, name, subject, exam_type, date, from, to, section_ids } => {
+                self.finish_exam_details(
+                    batch_id,
+                    group_id,
+                    return_to,
+                    &name,
+                    &subject,
+                    exam_type,
+                    &date,
+                    &from,
+                    &to,
+                    &section_ids,
+                );
+            }
         }
     }
 }

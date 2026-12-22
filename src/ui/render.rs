@@ -4,7 +4,7 @@ use super::batch::{draw_batch, draw_consolidated};
 use super::grid::draw_grid;
 use super::list::draw_list;
 use super::menu::{draw_menu, draw_setup};
-use super::modals::{draw_input_modal, draw_per_q_modal};
+use super::modals::{draw_exam_settings, draw_fields_modal, draw_input_modal, draw_manager_list, draw_palette, draw_per_q_modal};
 use super::stats::draw_stats;
 use super::student::{draw_query, draw_student};
 
@@ -14,7 +14,15 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     } else {
         &[("←→", "student"), ("↑↓", "questions"), ("/", "find"), ("x", "export"), ("Esc", "back")]
     };
-    let help_items: &[(&str, &str)] = match app.screen {
+    let help_items: &[(&str, &str)] = if app.details.is_some() {
+        &[
+            ("Tab/↑↓", "field"),
+            ("←→", "subject"),
+            ("Enter", "next/save"),
+            ("Esc", "cancel"),
+        ]
+    } else {
+        match app.screen {
         Screen::Menu => &[
             ("↑↓", "select"),
             ("Enter", "open"),
@@ -26,9 +34,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Screen::Entry => &[
             ("←↑↓→", "move"),
             ("A", "absent"),
+            ("[ ]", "section"),
             ("Ctrl+Z", "undo"),
             ("Ctrl+M", "max"),
             ("Ctrl+O", "COs"),
+            ("Ctrl+G", "group"),
             ("Ctrl+S", "CSV"),
             ("Ctrl+N/+D", "row"),
             ("Esc", "back"),
@@ -47,12 +57,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("↑↓", "select"),
             ("Enter", "open"),
             ("n", "+ exam"),
-            ("m", "max/Q"),
             ("c", "consolidated"),
             ("a", "COs"),
-            ("w", "weight"),
-            ("e", "rename"),
-            ("i", "roster"),
+            ("u", "manage"),
             ("x", "export"),
             ("d", "delete"),
             ("Esc", "back"),
@@ -60,18 +67,22 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Screen::View => &[
             ("←↑↓→", "move"),
             ("[ ]", "exam"),
-            ("Enter", "student"),
+            (", .", "section"),
+            ("Enter", "edit marks"),
+            ("s", "student"),
+            ("e", "exam info"),
             ("r/t", "sort"),
-            ("p/m/c/w", "rules"),
+            ("m/w/p/c", "rules"),
             ("a", "COs"),
             ("v", "stats"),
-            ("e", "edit"),
+            ("i", "import"),
             ("x", "export"),
             ("Esc", "back"),
         ],
         Screen::Consolidated => &[
             ("←↑↓→", "move"),
             ("r/t", "sort"),
+            ("f", "subject"),
             ("p", "pass"),
             ("a", "COs"),
             ("v", "stats"),
@@ -104,6 +115,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         ],
         Screen::Student => student_help,
         Screen::Stats => &[("Esc", "back"), ("q", "back")],
+        }
     };
     let footer_help = help_lines(help_items, f.area().width.saturating_sub(1) as usize, 2);
     let status_line = app.status.as_ref().map(|(msg, ok)| {
@@ -143,12 +155,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Screen::Setup => draw_setup(f, body, app),
         Screen::Entry => {
             if let Some(g) = app.grid.as_mut() {
-                draw_grid(f, body, g, true);
+                draw_grid(f, body, g, true, None);
             }
         }
         Screen::View => {
             if let Some(g) = app.grid.as_mut() {
-                draw_grid(f, body, g, false);
+                let details = app.details.as_ref();
+                draw_grid(f, body, g, false, details);
             }
         }
         Screen::Batch => draw_batch(f, body, app),
@@ -279,6 +292,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     "Leave blank to unmap. Tip: type 1 for CO1, Ctrl+A copies to all.",
                 );
             }
+            Modal::ExamSettings(s) => draw_exam_settings(f, s),
             Modal::CoTargetInput(buf, err) => draw_input_modal(
                 f,
                 &format!(" {} CO Attainment Target % ", icon("🎯", "!")),
@@ -306,26 +320,244 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 "Updates PRN/Name/Roll for all assessments in this batch.",
                 "Enter import   Delete clear   Esc cancel",
             ),
-            Modal::WeightInput(_, buf, err) => draw_input_modal(
+            Modal::SectionList { batch_name, sections, counts, overlaps, sel, .. } => {
+                let entries = sections
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| {
+                        let mut spans = vec![
+                            Span::styled(
+                                format!("{:<6}", if s.label.trim().is_empty() { "S?" } else { s.label.as_str() }),
+                                Style::new().fg(pal().accent_alt).bold(),
+                            ),
+                            Span::styled(
+                                format!("{}  –  {}  ", s.start_roll, s.end_roll),
+                                Style::new().fg(pal().fg),
+                            ),
+                            Span::styled(
+                                format!("{} students", counts.get(i).copied().unwrap_or(0)),
+                                Style::new().fg(pal().muted),
+                            ),
+                        ];
+                        if overlaps.get(i).copied().unwrap_or(0) > 0 {
+                            spans.push(Span::styled(
+                                format!("  ⚠ {} overlap", overlaps[i]),
+                                Style::new().fg(pal().fail_fg).bold(),
+                            ));
+                        }
+                        Line::from(spans)
+                    })
+                    .collect();
+                draw_manager_list(
+                    f,
+                    &format!(" {} Sections · {batch_name} ", icon("🧩", "=")),
+                    entries,
+                    *sel,
+                    "No sections yet. Press a to add one (e.g. S1: 21BCE001 – 21BCE030).",
+                    "a add   e/Enter edit   d delete   ↑↓ select   Esc close",
+                );
+            }
+            Modal::SectionInput { fields, focus, error, .. } => draw_fields_modal(
                 f,
-                " ⚖ Assessment Weightage / Scaling ",
-                "Scale this assessment's total marks to (optional):",
-                buf,
-                err.as_deref(),
-                "Example: enter 20 to scale a 30-mark exam to 20. Blank = raw sum.",
-                "Enter save   Delete clear   Esc cancel",
+                &format!(" {} Section ", icon("🧩", "=")),
+                &["Label (e.g. S1)", "Starting roll number", "Ending roll number"],
+                fields,
+                *focus,
+                error.as_deref(),
+                "Tab/↑↓ field   Enter save   Esc cancel",
             ),
-            Modal::RenameAssessment(_, buf, err) => draw_input_modal(
+            Modal::SubjectList { batch_name, subjects, sel, .. } => {
+                let entries = subjects
+                    .iter()
+                    .map(|s| {
+                        Line::from(vec![
+                            Span::styled(
+                                format!("{:<8}", if s.code.trim().is_empty() { "—" } else { s.code.as_str() }),
+                                Style::new().fg(pal().accent_alt).bold(),
+                            ),
+                            Span::styled(
+                                if s.name.trim().is_empty() { "(no name)".to_string() } else { s.name.clone() },
+                                Style::new().fg(pal().fg),
+                            ),
+                        ])
+                    })
+                    .collect();
+                draw_manager_list(
+                    f,
+                    &format!(" {} Subjects · {batch_name} ", icon("📚", "#")),
+                    entries,
+                    *sel,
+                    "No subjects yet. Press a to add one (name + code).",
+                    "a add   e/Enter edit   d delete   ↑↓ select   Esc close",
+                );
+            }
+            Modal::SubjectInput { fields, focus, error, .. } => draw_fields_modal(
                 f,
-                &format!(" {} Rename Assessment ", icon("✏", "*")),
-                "Assessment name (e.g. Mid Sem, Practicals, End Sem):",
-                buf,
-                err.as_deref(),
-                "Shown in batch hub, grid header, and consolidated marksheet.",
-                "Enter save   Delete clear   Esc cancel",
+                &format!(" {} Subject ", icon("📚", "#")),
+                &["Subject name", "Subject code (e.g. DS201)"],
+                fields,
+                *focus,
+                error.as_deref(),
+                "Tab/↑↓ field   Enter save   Esc cancel",
+            ),
+            Modal::StudentList { students, sel, .. } => {
+                let entries = students
+                    .iter()
+                    .map(|s| {
+                        Line::from(vec![
+                            Span::styled(
+                                format!("{:<12}", if s.roll_number.trim().is_empty() { "—" } else { s.roll_number.trim() }),
+                                Style::new().fg(pal().accent_alt).bold(),
+                            ),
+                            Span::styled(fit_text(&s.name, 24), Style::new().fg(pal().fg)),
+                            Span::styled(
+                                if s.prn.trim().is_empty() { String::new() } else { format!("  PRN {}", s.prn) },
+                                Style::new().fg(pal().muted),
+                            ),
+                        ])
+                    })
+                    .collect();
+                draw_manager_list(
+                    f,
+                    " Students ",
+                    entries,
+                    *sel,
+                    "No students yet. Press a to add one (or import a roster with u → 1).",
+                    "a add   e/Enter edit   d delete   ↑↓ select   Esc close",
+                );
+            }
+            Modal::StudentInput { edit_roll, fields, focus, error, .. } => {
+                let labels: &[&str] = if edit_roll.is_some() {
+                    &["Roll number (fixed)", "PRN", "Name"]
+                } else {
+                    &["Roll number", "PRN", "Name"]
+                };
+                draw_fields_modal(
+                    f,
+                    &format!(" {} Student ", icon("🎓", "@")),
+                    labels,
+                    fields,
+                    *focus,
+                    error.as_deref(),
+                    "Tab/↑↓ field   Enter save   Esc cancel",
+                );
+            }
+            Modal::ManageMenu { batch_name, sel, .. } => {
+                let entries = [
+                    ("Import shared roster", "PRN, Name, Roll CSV/TXT"),
+                    ("Sections", "roll-number ranges"),
+                    ("Subjects", "name + code"),
+                    ("Project groups", "group number + project title"),
+                    ("Students", "add / remove / edit the roster"),
+                ]
+                .iter()
+                .enumerate()
+                .map(|(i, (label, desc))| {
+                    Line::from(vec![
+                        Span::styled(format!("[{}] ", i + 1), Style::new().fg(pal().accent_alt).bold()),
+                        Span::styled(format!("{:<18}", label), Style::new().fg(pal().fg).bold()),
+                        Span::styled(*desc, Style::new().fg(pal().muted)),
+                    ])
+                })
+                .collect();
+                draw_manager_list(
+                    f,
+                    &format!(" {} Manage Batch · {batch_name} ", icon("⚙", "=")),
+                    entries,
+                    *sel,
+                    "",
+                    "Enter/1-5 open   ↑↓ select   Esc close",
+                );
+            }
+            Modal::CommandPalette { input, sel, commands, filtered } => {
+                draw_palette(f, input, *sel, commands, filtered);
+            }
+            Modal::ProjectGroupList { batch_name, groups, sel, .. } => {
+                let entries = groups
+                    .iter()
+                    .map(|g| {
+                        Line::from(vec![
+                            Span::styled(format!("{:<4}", g.number), Style::new().fg(pal().accent_alt).bold()),
+                            Span::styled(
+                                format!(" {} students  ", g.members),
+                                Style::new().fg(pal().muted),
+                            ),
+                            Span::styled(
+                                if g.title.trim().is_empty() { "— no project title".into() } else { g.title.clone() },
+                                if g.title.trim().is_empty() {
+                                    Style::new().fg(pal().muted)
+                                } else {
+                                    Style::new().fg(pal().fg).bold()
+                                },
+                            ),
+                        ])
+                    })
+                    .collect();
+                draw_manager_list(
+                    f,
+                    &format!(" {} Project Groups · {batch_name} ", icon("👥", "@")),
+                    entries,
+                    *sel,
+                    "No project groups yet. Press a to add one (group number + project title).",
+                    "a add   A assign students   e/Enter edit   d delete   ↑↓ select   Esc close",
+                );
+            }
+            Modal::ProjectGroupInput { fields, focus, error, .. } => draw_fields_modal(
+                f,
+                &format!(" {} Project Group ", icon("👥", "@")),
+                &["Group number (manual)", "Project title"],
+                fields,
+                *focus,
+                error.as_deref(),
+                "Tab/↑↓ field   Enter save   Esc cancel",
+            ),
+            Modal::GroupAssign { group_number, students, current, marked, sel, .. } => {
+                let entries = students
+                    .iter()
+                    .map(|s| {
+                        let key = s.roll_number.trim().to_ascii_lowercase();
+                        let checked = marked.contains(&key);
+                        let mut spans = vec![
+                            Span::styled(
+                                if checked { "[✓] " } else { "[ ] " },
+                                if checked {
+                                    Style::new().fg(pal().pass_fg).bold()
+                                } else {
+                                    Style::new().fg(pal().muted)
+                                },
+                            ),
+                            Span::styled(
+                                format!("{:<12}", s.roll_number),
+                                Style::new().fg(pal().fg).bold(),
+                            ),
+                            Span::styled(fit_text(&s.name, 22), Style::new().fg(pal().fg)),
+                        ];
+                        if let Some(cur) = current.get(&key).filter(|c| !c.is_empty()) {
+                            spans.push(Span::styled(format!("  now: {cur}"), Style::new().fg(pal().muted)));
+                        }
+                        Line::from(spans)
+                    })
+                    .collect();
+                draw_manager_list(
+                    f,
+                    &format!(" {} Assign Students to Group {group_number} ", icon("👥", "@")),
+                    entries,
+                    *sel,
+                    "No students to assign yet. Import a roster first.",
+                    "Space toggle · a all · n none · ↑↓ select · Enter save · Esc cancel",
+                );
+            }
+            Modal::GroupMark { group_number, question, value, error } => draw_input_modal(
+                f,
+                &format!(" {} Group Mark · {group_number} · Q{question} ", icon("👥", "@")),
+                "Mark applied to every non-absent student in this group:",
+                value,
+                error.as_deref(),
+                "Adjust individual students afterwards in the grid.",
+                "Enter apply   Delete clear   Esc cancel",
             ),
             Modal::AddAssessment { default_students, has_roster, fields, focus, error, .. } => {
-                let area = centered(f.area(), 64, 19);
+                let area = centered(f.area(), 64, 25);
                 f.render_widget(Clear, area);
                 let outer = Block::bordered()
                     .title(format!(" {} Add Assessment to Batch ", icon("➕", "+")))
@@ -333,7 +565,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     .border_style(Style::new().fg(pal().accent));
                 let inner = outer.inner(area);
                 f.render_widget(outer, area);
-                let [r0, r1, r2, r3, err_rect] = Layout::vertical([
+                let [r0, r1, r2, r3, r4, r5, err_rect] = Layout::vertical([
+                    Constraint::Length(3),
+                    Constraint::Length(3),
                     Constraint::Length(3),
                     Constraint::Length(3),
                     Constraint::Length(3),
@@ -341,31 +575,41 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     Constraint::Min(1),
                 ])
                 .areas(inner);
-                let [r1_l, r1_r] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(r1);
+                let [r2_l, r2_r] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(r2);
+                let [r3_l, r3_r] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(r3);
                 let roster_hint = if *has_roster { " from roster" } else { "" };
                 let slots = [
-                    (r0, "Assessment name (e.g. Mid Sem, Practicals, End Sem)".to_string()),
-                    (r1_l, "Questions (1-50)".to_string()),
-                    (r1_r, format!("Students (blank = {default_students}{roster_hint})")),
-                    (r2, "Weight / scale total to (optional, e.g. 20)".to_string()),
-                    (r3, "Set max marks per Q? (y/n)".to_string()),
+                    (r0, 0, "Assessment name (e.g. Mid Sem, Practicals, End Sem)".to_string()),
+                    (r1, 1, "Subject (name or code; manage with u)".to_string()),
+                    (r2_l, 2, "Type (t = Theory / p = Practical)".to_string()),
+                    (r2_r, 3, "Questions (1-50)".to_string()),
+                    (r3_l, 4, format!("Students (blank = {default_students}{roster_hint})")),
+                    (r3_r, 5, "Weight / scale total to (optional, e.g. 20)".to_string()),
+                    (r4, 6, "Set max marks per Q? (y/n)".to_string()),
+                    (r5, 7, "Sections (blank = all; e.g. 1,3 or S1,S3)".to_string()),
                 ];
-                for (i, (rect, label)) in slots.into_iter().enumerate() {
+                for (rect, i, label) in slots {
                     let focused = *focus == i;
                     let style = if focused { Style::new().fg(pal().accent_alt) } else { Style::new().fg(pal().muted) };
-                    let toggle = if fields[4] == "y" {
+                    let type_label = if fields[2].trim().is_empty() { "Theory" } else { fields[2].as_str() };
+                    let type_text = format!("{type_label} (press t / p)");
+                    let toggle = if fields[6] == "y" {
                         format!("{} Yes (set Q1..Qn next)", icon("✅", "+"))
                     } else {
                         format!("{} No (press m / Ctrl+M later)", icon("⬜", "[ ]"))
                     };
-                    let text = if i == 4 { toggle.as_str() } else { fields[i].as_str() };
+                    let text = match i {
+                        2 => type_text.as_str(),
+                        6 => toggle.as_str(),
+                        _ => fields[i].as_str(),
+                    };
                     f.render_widget(
                         Paragraph::new(text).block(
                             Block::bordered().border_style(style).title(format!(" {label} ")),
                         ),
                         rect,
                     );
-                    if focused && i != 4 {
+                    if focused && i != 2 && i != 6 {
                         let x = rect.x + 1 + fields[i].chars().count() as u16;
                         f.set_cursor_position((x.min(rect.right().saturating_sub(2)), rect.y + 1));
                     }

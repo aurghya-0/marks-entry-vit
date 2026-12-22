@@ -1,4 +1,6 @@
 ﻿use crate::db;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+use std::collections::{HashMap, HashSet};
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Screen {
     #[default]
@@ -26,6 +28,22 @@ pub enum StatsSource {
 pub enum Action {
     Delete(i64),
     DeleteGroup(i64),
+    DeleteSection { group_id: i64, batch_name: String, id: i64 },
+    DeleteProjectGroup { group_id: i64, batch_name: String, number: String },
+    DeleteSubject { group_id: i64, batch_name: String, id: i64 },
+    DeleteStudent { group_id: i64, batch_name: String, roll: String },
+    ApplyExamDetails {
+        batch_id: i64,
+        group_id: i64,
+        return_to: Screen,
+        name: String,
+        subject: String,
+        exam_type: db::ExamType,
+        date: String,
+        from: String,
+        to: String,
+        section_ids: Vec<i64>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -61,12 +79,95 @@ pub enum Modal {
         group_id: i64,
         default_students: usize,
         has_roster: bool,
-        fields: [String; 5],
+        fields: [String; 8],
         focus: usize,
         error: Option<String>,
     },
-    WeightInput(i64, String, Option<String>),
-    RenameAssessment(i64, String, Option<String>),
+    ExamSettings(Box<ExamSettingsState>),
+    SectionList {
+        group_id: i64,
+        batch_name: String,
+        sections: Vec<db::Section>,
+        counts: Vec<usize>,
+        overlaps: Vec<usize>,
+        sel: usize,
+    },
+    SectionInput {
+        group_id: i64,
+        batch_name: String,
+        edit_id: Option<i64>,
+        fields: [String; 3],
+        focus: usize,
+        error: Option<String>,
+    },
+    SubjectList {
+        group_id: i64,
+        batch_name: String,
+        subjects: Vec<db::Subject>,
+        sel: usize,
+    },
+    SubjectInput {
+        group_id: i64,
+        batch_name: String,
+        edit_id: Option<i64>,
+        fields: [String; 2],
+        focus: usize,
+        error: Option<String>,
+    },
+    ProjectGroupList {
+        group_id: i64,
+        batch_name: String,
+        groups: Vec<db::ProjectGroup>,
+        sel: usize,
+    },
+    ProjectGroupInput {
+        group_id: i64,
+        batch_name: String,
+        edit_number: Option<String>,
+        fields: [String; 2],
+        focus: usize,
+        error: Option<String>,
+    },
+    GroupAssign {
+        group_id: i64,
+        batch_name: String,
+        group_number: String,
+        students: Vec<db::StudentInfo>,
+        current: HashMap<String, String>,
+        marked: HashSet<String>,
+        sel: usize,
+    },
+    GroupMark {
+        group_number: String,
+        question: usize,
+        value: String,
+        error: Option<String>,
+    },
+    ManageMenu {
+        group_id: i64,
+        batch_name: String,
+        sel: usize,
+    },
+    CommandPalette {
+        input: String,
+        sel: usize,
+        commands: Vec<PaletteCommand>,
+        filtered: Vec<usize>,
+    },
+    StudentList {
+        group_id: i64,
+        batch_name: String,
+        students: Vec<db::StudentInfo>,
+        sel: usize,
+    },
+    StudentInput {
+        group_id: i64,
+        batch_name: String,
+        edit_roll: Option<String>,
+        fields: [String; 3],
+        focus: usize,
+        error: Option<String>,
+    },
     AckForm {
         group_id: i64,
         batch_name: String,
@@ -93,6 +194,35 @@ pub struct Setup {
     pub fields: [String; 6],
     pub focus: usize,
     pub error: Option<String>,
+}
+
+/// Inline editor for an assessment's metadata on the assessment screen.
+#[derive(Clone, Debug, Default)]
+pub struct DetailsEdit {
+    pub fields: [String; 7],
+    pub focus: usize,
+    pub error: Option<String>,
+    pub subjects: Vec<db::Subject>,
+}
+
+/// Tabs of the unified exam settings panel: max marks, weight, pass, CO map.
+#[derive(Clone, Debug, Default)]
+pub struct ExamSettingsState {
+    pub tab: usize,
+    pub max_fields: Vec<String>,
+    pub co_fields: Vec<String>,
+    pub weight: String,
+    pub pass: String,
+    pub focus: usize,
+    pub error: Option<String>,
+}
+
+/// One searchable entry in the command palette; running it replays `keys`.
+#[derive(Clone, Debug)]
+pub struct PaletteCommand {
+    pub label: String,
+    pub hint: String,
+    pub keys: Vec<(KeyCode, KeyModifiers)>,
 }
 
 #[derive(Clone, Debug)]

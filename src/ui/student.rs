@@ -96,6 +96,18 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
 
     let mut info_lines = Vec::new();
     let roll_disp = if rec.roll_number.trim().is_empty() { "—" } else { rec.roll_number.as_str() };
+    let mut meta_bits = Vec::new();
+    let subject = db::subject_label(&rec.subject, &rec.subject_code);
+    if !subject.is_empty() {
+        meta_bits.push(format!("Subj {}", fit_text(&subject, 16)));
+    }
+    if !rec.section.is_empty() {
+        meta_bits.push(format!("Sec {}", rec.section));
+    }
+    if !rec.group_number.is_empty() {
+        meta_bits.push(format!("Grp {}", rec.group_number));
+    }
+    let meta_tag = if meta_bits.is_empty() { String::new() } else { format!("   {}", meta_bits.join(" · ")) };
     if has_identity_extras {
         let name_disp = if rec.name.is_empty() { "—" } else { rec.name.as_str() };
         let prn_disp = if rec.prn.is_empty() { "—" } else { rec.prn.as_str() };
@@ -112,11 +124,13 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
         info_lines.push(Line::from(vec![
             Span::styled("Roll Number : ", Style::new().fg(pal().muted)),
             Span::styled(fit_text(roll_disp, 36), Style::new().fg(pal().fg).bold()),
+            Span::styled(meta_tag.clone(), Style::new().fg(pal().accent_alt).bold()),
         ]));
     } else {
         info_lines.push(Line::from(vec![
             Span::styled("Roll Number : ", Style::new().fg(pal().muted)),
             Span::styled(fit_text(roll_disp, 36), Style::new().fg(pal().fg).bold()),
+            Span::styled(meta_tag, Style::new().fg(pal().accent_alt).bold()),
             Span::raw("   "),
             Span::styled(status_txt, status_style),
         ]));
@@ -254,7 +268,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         let lbl_style = if focused { Style::new().fg(pal().accent_alt).bold() } else { Style::new().fg(pal().muted) };
         let val_style = if focused {
             Style::new().fg(on(pal().accent_alt)).bg(pal().accent_alt).bold()
-        } else if val == "—" || val == "All" || val == "All batches" || val == "All statuses" || val == "All exams" {
+        } else if val == "—" || val == "All" || val == "All batches" || val == "All statuses" || val == "All exams" || val == "All subjects" {
             Style::new().fg(pal().fg)
         } else {
             Style::new().fg(pal().accent).bold()
@@ -306,7 +320,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         let [a1, b1] = cols2(row1);
         let [a2, b2] = cols2(row2);
         let [a3, b3] = cols2(row3);
-        let [a4, _] = cols2(row4);
+        let [a4, b4] = cols2(row4);
         let search_val = fit_text(q.search.trim(), 11);
         let batch_val = fit_text(&q.batch_label(), 11);
         let status_val = q.status.label().to_string();
@@ -314,6 +328,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         let max_val = q.max_total.clone();
         let sort_val = q.sort.label().to_string();
         let exam_val = fit_text(&q.exam_label(), 11);
+        let subject_val = fit_text(&q.subject_label(), 11);
         f.render_widget(Paragraph::new(Line::from(field_spans(0, "Search", search_val, true))), a1);
         f.render_widget(Paragraph::new(Line::from(field_spans(1, "Batch", batch_val, false))), b1);
         f.render_widget(Paragraph::new(Line::from(field_spans(2, "Status", status_val, false))), a2);
@@ -321,6 +336,7 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         f.render_widget(Paragraph::new(Line::from(field_spans(4, "Max total", max_val, true))), a3);
         f.render_widget(Paragraph::new(Line::from(field_spans(5, "Sort", sort_val, false))), b3);
         f.render_widget(Paragraph::new(Line::from(field_spans(6, "Exam", exam_val, false))), a4);
+        f.render_widget(Paragraph::new(Line::from(field_spans(7, "Subject", subject_val, false))), b4);
         f.render_widget(Paragraph::new(Line::from(hint_spans)), hint_row);
     } else {
         let [f_row1, f_row2, f_row3, hint_row] = Layout::vertical([
@@ -368,9 +384,15 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
             Paragraph::new(Line::from(field_spans(5, "Sort", q.sort.label().into(), false))),
             d2,
         );
+        let [e0, e1] =
+            Layout::horizontal([Constraint::Percentage(60), Constraint::Percentage(40)]).areas(f_row3);
         f.render_widget(
             Paragraph::new(Line::from(field_spans(6, "Exam", fit_text(&q.exam_label(), 30), false))),
-            f_row3,
+            e0,
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(field_spans(7, "Subject", fit_text(&q.subject_label(), 24), false))),
+            e1,
         );
         f.render_widget(Paragraph::new(Line::from(hint_spans)), hint_row);
     }

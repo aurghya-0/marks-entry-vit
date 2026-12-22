@@ -238,6 +238,17 @@ pub fn export_typst_ordered_to(
         .map(|s| (s.roll_number.trim().to_ascii_lowercase(), s))
         .collect();
     let has_students = !students.is_empty();
+    let (sections, project_groups, student_groups) = if info.group_id > 0 {
+        (
+            load_sections(conn, info.group_id)?,
+            load_project_groups(conn, info.group_id)?,
+            load_student_groups(conn, info.group_id)?,
+        )
+    } else {
+        (Vec::new(), Vec::new(), HashMap::new())
+    };
+    let has_sections = !sections.is_empty();
+    let has_groups = !project_groups.is_empty() || !student_groups.is_empty();
 
     let mut headers = vec!["#".to_string()];
     let mut widths: Vec<&str> = vec!["auto"];
@@ -250,6 +261,11 @@ pub fn export_typst_ordered_to(
     headers.push("Roll".into());
     widths.push("auto");
     aligns.push(TypstAlign::Left);
+    if has_sections {
+        headers.push("Section".into());
+        widths.push("auto");
+        aligns.push(TypstAlign::Left);
+    }
 
     for q in 0..info.questions {
         let h = match (
@@ -272,6 +288,11 @@ pub fn export_typst_ordered_to(
     });
     widths.push("auto");
     aligns.push(TypstAlign::Right);
+    if has_groups {
+        headers.extend(["Group".into(), "Project".into()]);
+        widths.extend(["auto", "1fr"]);
+        aligns.extend([TypstAlign::Left, TypstAlign::Left]);
+    }
 
     let default_order: Vec<usize> = (0..rows.len()).collect();
     let indices = order.unwrap_or(&default_order);
@@ -295,6 +316,12 @@ pub fn export_typst_ordered_to(
             if roll.trim().is_empty() { "—" } else { roll.as_str() },
             TypstTone::Bold,
         ));
+        if has_sections {
+            cells.push(TypstCell::styled(
+                section_for_roll(&sections, roll).map(|s| s.label.as_str()).unwrap_or("—"),
+                TypstTone::Muted,
+            ));
+        }
         if *absent {
             abs_cnt += 1;
             for _ in 0..info.questions {
@@ -331,6 +358,16 @@ pub fn export_typst_ordered_to(
                 cells.push(TypstCell::styled("—", TypstTone::Muted));
             }
         }
+        if has_groups {
+            let key = roll.trim().to_ascii_lowercase();
+            let group_no = student_groups.get(&key).cloned().unwrap_or_default();
+            let title = project_title(&project_groups, &group_no).unwrap_or("").to_string();
+            cells.push(TypstCell::styled(
+                if group_no.is_empty() { "—".to_string() } else { group_no },
+                TypstTone::Muted,
+            ));
+            cells.push(TypstCell::plain(if title.is_empty() { "—".to_string() } else { title }));
+        }
         t_rows.push(cells);
     }
 
@@ -340,6 +377,9 @@ pub fn export_typst_ordered_to(
         avg_row.push(TypstCell::plain(""));
     }
     avg_row.push(TypstCell::styled("Average", TypstTone::Bold));
+    if has_sections {
+        avg_row.push(TypstCell::plain(""));
+    }
     for q in 0..info.questions {
         let s = if q_cnts[q] > 0 {
             format!("{:.1}", q_sums[q] / q_cnts[q] as f64)
@@ -352,6 +392,10 @@ pub fn export_typst_ordered_to(
         if tot_cnt > 0 { format!("{:.1}", tot_sum / tot_cnt as f64) } else { "—".into() },
         TypstTone::Bold,
     ));
+    if has_groups {
+        avg_row.push(TypstCell::plain(""));
+        avg_row.push(TypstCell::plain(""));
+    }
     t_rows.push(avg_row);
 
     let pass_part = info
@@ -366,6 +410,11 @@ pub fn export_typst_ordered_to(
     );
     let ack = (info.group_id > 0).then(|| load_ack_meta(conn, info.group_id).ok()).flatten();
     let mut details = vec![("Batch".to_string(), info.name.clone())];
+    let subject_label = info.subject_label();
+    if !subject_label.is_empty() {
+        details.push(("Subject".to_string(), subject_label));
+    }
+    details.push(("Exam type".to_string(), info.exam_type.label().to_string()));
     if let Some(a) = &ack {
         for (label, value) in [
             ("Course code", a.course_code.as_str()),
@@ -375,6 +424,26 @@ pub fn export_typst_ordered_to(
             if !value.trim().is_empty() {
                 details.push((label.to_string(), value.trim().to_string()));
             }
+        }
+    }
+    if !info.exam_date.is_empty() || !info.exam_from.is_empty() || !info.exam_to.is_empty() {
+        let time = match (info.exam_from.is_empty(), info.exam_to.is_empty()) {
+            (false, false) => format!(" {}–{}", info.exam_from, info.exam_to),
+            (false, true) => format!(" from {}", info.exam_from),
+            (true, false) => format!(" until {}", info.exam_to),
+            (true, true) => String::new(),
+        };
+        details.push(("Exam schedule".to_string(), format!("{}{time}", info.exam_date).trim().to_string()));
+    }
+    if !info.section_ids.is_empty() {
+        let labels = sections
+            .iter()
+            .filter(|s| info.section_ids.contains(&s.id))
+            .map(|s| s.label.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !labels.is_empty() {
+            details.push(("Sections".to_string(), labels));
         }
     }
     let title = ack
@@ -437,14 +506,35 @@ pub fn export_consolidated_typst_to(
     headers.push("Roll".into());
     widths.push("auto");
     aligns.push(TypstAlign::Left);
+    let has_section = rows.iter().any(|r| !r.section.is_empty());
+    let has_group = rows.iter().any(|r| !r.group_number.is_empty());
+    if has_section {
+        headers.push("Section".into());
+        widths.push("auto");
+        aligns.push(TypstAlign::Left);
+    }
     for h in assessment_headers {
         headers.push(h.clone());
         widths.push("auto");
         aligns.push(TypstAlign::Right);
     }
-    headers.extend([grand_hdr.to_string(), "Status".into()]);
-    widths.extend(["auto", "auto"]);
-    aligns.extend([TypstAlign::Right, TypstAlign::Center]);
+    let has_split = rows.iter().any(|r| !r.practical_total.is_empty());
+    headers.push(grand_hdr.to_string());
+    widths.push("auto");
+    aligns.push(TypstAlign::Right);
+    if has_split {
+        headers.extend(["Theory".into(), "Practical".into()]);
+        widths.extend(["auto", "auto"]);
+        aligns.extend([TypstAlign::Right, TypstAlign::Right]);
+    }
+    headers.push("Status".into());
+    widths.push("auto");
+    aligns.push(TypstAlign::Center);
+    if has_group {
+        headers.extend(["Group".into(), "Project".into()]);
+        widths.extend(["auto", "1fr"]);
+        aligns.extend([TypstAlign::Left, TypstAlign::Left]);
+    }
 
     let t_rows: Vec<Vec<TypstCell>> = rows
         .iter()
@@ -459,6 +549,12 @@ pub fn export_consolidated_typst_to(
                 if r.roll_number.trim().is_empty() { "—" } else { &r.roll_number },
                 TypstTone::Bold,
             ));
+            if has_section {
+                cells.push(TypstCell::styled(
+                    if r.section.is_empty() { "—" } else { &r.section },
+                    TypstTone::Muted,
+                ));
+            }
             for s in &r.scores {
                 if s == "A" {
                     cells.push(TypstCell::styled("A", TypstTone::Absent));
@@ -477,7 +573,24 @@ pub fn export_consolidated_typst_to(
             };
             let gt_disp = if r.grand_total.is_empty() { "—" } else { &r.grand_total };
             cells.push(TypstCell::styled(gt_disp, st_tone));
+            if has_split {
+                cells.push(TypstCell::styled(
+                    if r.theory_total.is_empty() { "—" } else { &r.theory_total },
+                    TypstTone::Bold,
+                ));
+                cells.push(TypstCell::styled(
+                    if r.practical_total.is_empty() { "—" } else { &r.practical_total },
+                    TypstTone::Bold,
+                ));
+            }
             cells.push(TypstCell::styled(&r.status, st_tone));
+            if has_group {
+                cells.push(TypstCell::styled(
+                    if r.group_number.is_empty() { "—" } else { &r.group_number },
+                    TypstTone::Muted,
+                ));
+                cells.push(TypstCell::plain(if r.project_title.is_empty() { "—".into() } else { r.project_title.clone() }));
+            }
             cells
         })
         .collect();
@@ -773,6 +886,21 @@ pub fn export_student_typst_to(rec: &QueryRecord, path: &str) -> Result<String, 
     }
     if !rec.roll_number.trim().is_empty() {
         parts.push(format!("Roll: {}", rec.roll_number.trim()));
+    }
+    if !rec.subject.is_empty() || !rec.subject_code.is_empty() {
+        parts.push(format!("Subject: {}", subject_label(&rec.subject, &rec.subject_code)));
+    }
+    if rec.exam_type == ExamType::Practical {
+        parts.push("Type: Practical".into());
+    }
+    if !rec.section.is_empty() {
+        parts.push(format!("Section: {}", rec.section));
+    }
+    if !rec.group_number.is_empty() {
+        parts.push(format!("Group: {}", rec.group_number));
+    }
+    if !rec.project_title.is_empty() {
+        parts.push(format!("Project: {}", rec.project_title));
     }
     let subtitle = parts.join(" · ");
     let details = [("Batch".to_string(), rec.batch_name.clone())];

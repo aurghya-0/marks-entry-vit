@@ -19,7 +19,7 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
     let roster_txt = if hub.roster_count > 0 {
         format!("{} {} imported", icon("✅", "+"), hub.roster_count)
     } else {
-        "— (press i to import)".into()
+        "— (press u to import)".into()
     };
     let pass_txt = hub
         .group
@@ -38,7 +38,7 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
                     if hub.roster_count > 0 {
                         format!("{} imported", hub.roster_count)
                     } else {
-                        "not imported (i)".into()
+                        "not imported (u)".into()
                     },
                     Style::new().fg(if hub.roster_count > 0 { pal().pass_fg } else { pal().muted }),
                 ),
@@ -53,6 +53,11 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
                 Span::styled(pass_txt, Style::new().fg(pal().fg)),
                 Span::styled(" · CO target ", Style::new().fg(pal().muted)),
                 Span::styled(format!("≥ {}%", db::fmt(hub.group.co_target)), Style::new().fg(pal().accent_alt)),
+                Span::styled(" · Sec/Grp ", Style::new().fg(pal().muted)),
+                Span::styled(
+                    format!("{}/{}", hub.section_count, hub.project_group_count),
+                    Style::new().fg(pal().accent),
+                ),
             ]),
         ]
     } else {
@@ -78,6 +83,10 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
                 Span::styled(pass_txt, Style::new().fg(pal().fg)),
                 Span::styled("   CO Target: ", Style::new().fg(pal().muted)),
                 Span::styled(format!("≥ {}%", db::fmt(hub.group.co_target)), Style::new().fg(pal().accent_alt)),
+                Span::styled("   Sections: ", Style::new().fg(pal().muted)),
+                Span::styled(hub.section_count.to_string(), Style::new().fg(pal().accent)),
+                Span::styled("   Project Groups: ", Style::new().fg(pal().muted)),
+                Span::styled(hub.project_group_count.to_string(), Style::new().fg(pal().accent)),
             ]),
         ]
     };
@@ -147,56 +156,95 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
         .style(Style::new().fg(pal().accent).bg(pal().hdr_bg).bold())
         .bottom_margin(1);
 
-    let rows = hub.assessments.iter().map(|a| {
-        let raw_max = a.raw_max_total();
-        let per_q_str = if a.max_marks.iter().all(|m| m.is_none()) {
-            "—".into()
-        } else {
-            let parts: Vec<String> = a
-                .max_marks
-                .iter()
-                .map(|m| m.map(db::fmt).unwrap_or_else(|| "—".into()))
-                .collect();
-            let joined = parts.join(", ");
-            match raw_max {
-                Some(tot) => fit_text(&format!("{joined} (={})", db::fmt(tot)), perq_w as usize),
-                None => fit_text(&joined, perq_w as usize),
+    // Assessments are grouped under their subject (empty subject last).
+    let groups = hub.subject_groups();
+
+    let selected = hub.selected;
+    let mut rows: Vec<Row> = Vec::new();
+    let mut display_sel = 0usize;
+    for (subject, indices) in &groups {
+        let title = if subject.trim().is_empty() { "No subject".to_string() } else { subject.clone() };
+        let mut group_cells = Vec::new();
+        if full {
+            group_cells.extend([Cell::from(""), sep()]);
+        }
+        group_cells.push(
+            Cell::from(format!("▸ {title}  · {} assessment(s)", indices.len()))
+                .style(Style::new().fg(pal().accent_alt).bold()),
+        );
+        if full || medium {
+            group_cells.extend([sep(), Cell::from("")]);
+        }
+        group_cells.extend([sep(), Cell::from("")]);
+        if full || medium {
+            group_cells.extend([sep(), Cell::from("")]);
+        }
+        if full {
+            group_cells.extend([sep(), Cell::from("")]);
+        }
+        group_cells.extend([sep(), Cell::from("")]);
+        rows.push(Row::new(group_cells).style(Style::new().bg(pal().hdr_bg)));
+
+        for &ai in indices {
+            if ai == selected {
+                display_sel = rows.len();
             }
-        };
-        let (wt_str, wt_style) = match (a.weight_marks, raw_max) {
-            (Some(w), Some(_)) => (format!("→ {}", db::fmt(w)), Style::new().fg(pal().accent_alt).bold()),
-            (Some(_), None) => ("need max (m)".into(), Style::new().fg(pal().fail_fg).bold()),
-            (None, _) => ("raw".into(), Style::new().fg(pal().muted)),
-        };
-        let co_count = a.co_map.iter().filter(|c| c.is_some()).count();
-        let co_str = if co_count == 0 {
-            "—".into()
-        } else {
-            format!("{co_count}/{}", a.questions)
-        };
-        let status_cell = if a.missing == 0 {
-            Cell::from("✓ complete").style(Style::new().fg(pal().pass_fg))
-        } else {
-            Cell::from(format!("• {} empty", a.missing)).style(Style::new().fg(pal().accent_alt))
-        };
-        let mut cells = Vec::new();
-        if full {
-            cells.extend([Cell::from(a.id.to_string()), sep()]);
+            let a = &hub.assessments[ai];
+            let raw_max = a.raw_max_total();
+            let per_q_str = if a.max_marks.iter().all(|m| m.is_none()) {
+                "—".into()
+            } else {
+                let parts: Vec<String> = a
+                    .max_marks
+                    .iter()
+                    .map(|m| m.map(db::fmt).unwrap_or_else(|| "—".into()))
+                    .collect();
+                let joined = parts.join(", ");
+                match raw_max {
+                    Some(tot) => fit_text(&format!("{joined} (={})", db::fmt(tot)), perq_w as usize),
+                    None => fit_text(&joined, perq_w as usize),
+                }
+            };
+            let (wt_str, wt_style) = match (a.weight_marks, raw_max) {
+                (Some(w), Some(_)) => (format!("→ {}", db::fmt(w)), Style::new().fg(pal().accent_alt).bold()),
+                (Some(_), None) => ("need max (m)".into(), Style::new().fg(pal().fail_fg).bold()),
+                (None, _) => ("raw".into(), Style::new().fg(pal().muted)),
+            };
+            let co_count = a.co_map.iter().filter(|c| c.is_some()).count();
+            let co_str = if co_count == 0 {
+                "—".into()
+            } else {
+                format!("{co_count}/{}", a.questions)
+            };
+            let status_cell = if a.missing == 0 {
+                Cell::from("✓ complete").style(Style::new().fg(pal().pass_fg))
+            } else {
+                Cell::from(format!("• {} empty", a.missing)).style(Style::new().fg(pal().accent_alt))
+            };
+            let mut cells = Vec::new();
+            if full {
+                cells.extend([Cell::from(a.id.to_string()), sep()]);
+            }
+            let mut exam_label = format!("[{}] {}", a.exam_type.short(), a.exam_name);
+            if !a.exam_date.is_empty() {
+                exam_label.push_str(&format!(" · {}", a.exam_date));
+            }
+            cells.push(Cell::from(exam_label).style(Style::new().bold()));
+            if full || medium {
+                cells.extend([sep(), Cell::from(a.questions.to_string())]);
+            }
+            cells.extend([sep(), Cell::from(per_q_str)]);
+            if full || medium {
+                cells.extend([sep(), Cell::from(wt_str).style(wt_style)]);
+            }
+            if full {
+                cells.extend([sep(), Cell::from(co_str)]);
+            }
+            cells.extend([sep(), status_cell]);
+            rows.push(Row::new(cells));
         }
-        cells.push(Cell::from(a.exam_name.clone()).style(Style::new().bold()));
-        if full || medium {
-            cells.extend([sep(), Cell::from(a.questions.to_string())]);
-        }
-        cells.extend([sep(), Cell::from(per_q_str)]);
-        if full || medium {
-            cells.extend([sep(), Cell::from(wt_str).style(wt_style)]);
-        }
-        if full {
-            cells.extend([sep(), Cell::from(co_str)]);
-        }
-        cells.extend([sep(), status_cell]);
-        Row::new(cells)
-    });
+    }
+    hub.table_state.select(Some(display_sel));
 
     let table = Table::new(rows, widths)
         .column_spacing(0)
@@ -210,6 +258,8 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
 pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
     let Some(cs) = app.consolidated.as_mut() else { return };
     let compact_summary = area.width < 88;
+    let split = cs.has_theory() && cs.has_practical();
+    let sheet_title = "Combined Assessment Totals";
     let sum_h = if compact_summary { 5 } else { 4 };
     let [sum_area, table_area] = Layout::vertical([Constraint::Length(sum_h), Constraint::Min(6)]).areas(area);
 
@@ -239,12 +289,17 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         .map(|m| format!("/ {}", db::fmt(m)))
         .unwrap_or_default();
 
+    let filter_tag = if cs.subject_filter_label.is_empty() {
+        String::new()
+    } else {
+        format!(" · {}", cs.subject_filter_label)
+    };
     let sum_block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(pal().grid_line))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            format!(" {} Consolidated · {} ", icon("📊", "%"), cs.group.name),
+            format!(" {} Consolidated · {}{filter_tag} ", icon("📊", "%"), cs.group.name),
             Style::new().fg(pal().accent).bold(),
         ));
     let sum_inner = sum_block.inner(sum_area);
@@ -359,7 +414,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(pal().accent))
             .padding(Padding::horizontal(1))
-            .title(Span::styled(format!(" {} Combined Assessment Totals ", icon("📋", "=")), Style::new().fg(pal().accent).bold()));
+            .title(Span::styled(format!(" {} {sheet_title} ", icon("📋", "=")), Style::new().fg(pal().accent).bold()));
         f.render_widget(
             Paragraph::new("No student marks to consolidate yet.")
                 .style(Style::new().fg(pal().muted))
@@ -395,7 +450,16 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         (8, 10, 8, 9, 9, 6)
     };
     let show_roster = cs.has_roster && table_area.width >= 80;
-    let fixed_w = idx_w + 3 + if show_roster { prn_w + 3 + name_w + 3 } else { 0 } + roll_w + 3 + grand_w + 3 + status_w + 4;
+    let split_col_w = 12u16;
+    let totals_w = 3 + grand_w + if split { 3 + split_col_w + 3 + split_col_w } else { 0 };
+    let fixed_w = idx_w
+        + 3
+        + if show_roster { prn_w + 3 + name_w + 3 } else { 0 }
+        + roll_w
+        + totals_w
+        + 3
+        + status_w
+        + 4;
     let avail = table_area.width.saturating_sub(fixed_w);
     let n_vis = ((avail / (col_w + 3)) as usize).clamp(1, n_exams);
     cs.col_off = cs.col_off.min(n_exams - n_vis);
@@ -411,7 +475,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         .border_style(Style::new().fg(pal().accent))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            format!(" {} Combined Assessment Totals{exam_span} ", icon("📋", "=")),
+            format!(" {} {sheet_title}{exam_span} ", icon("📋", "=")),
             Style::new().fg(pal().accent).bold(),
         ));
 
@@ -427,13 +491,21 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         let has_r = i + 1 == n_vis && off + n_vis < n_exams;
         let max_chars = (col_w as usize)
             .saturating_sub(if has_l { 2 } else { 0 } + if has_r { 2 } else { 0 });
+        let mut base = String::new();
+        let subject = a.subject_short();
+        if !subject.is_empty() {
+            base.push_str(&subject);
+            base.push('·');
+        }
+        base.push_str(&a.exam_name);
+        base.push_str(&format!("[{}]", a.exam_type.short()));
         let raw_lbl = match a.effective_max() {
             Some(m) => {
                 let suffix = format!(" (/{})", db::fmt(m));
                 let name_budget = max_chars.saturating_sub(suffix.chars().count()).max(3);
-                format!("{}{}", fit_text(&a.exam_name, name_budget), suffix)
+                format!("{}{}", fit_text(&base, name_budget), suffix)
             }
-            None => fit_text(&a.exam_name, max_chars),
+            None => fit_text(&base, max_chars),
         };
         let mut lbl = fit_text(&raw_lbl, max_chars);
         if has_l {
@@ -445,12 +517,24 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         hdr_cells.push(vsep());
         hdr_cells.push(right(lbl, Style::default()));
     }
-    hdr_cells.extend([
-        vsep(),
-        right(tot_hdr, Style::default()),
-        vsep(),
-        Cell::from("Status"),
-    ]);
+    hdr_cells.extend([vsep(), right(tot_hdr, Style::default())]);
+    if split {
+        let theory_hdr = match cs.theory_max() {
+            Some(m) => format!("Theory (/{})", db::fmt(m)),
+            None => "Theory".into(),
+        };
+        let prac_hdr = match cs.practical_max() {
+            Some(m) => format!("Prac (/{})", db::fmt(m)),
+            None => "Prac".into(),
+        };
+        hdr_cells.extend([
+            vsep(),
+            right(theory_hdr, Style::default()),
+            vsep(),
+            right(prac_hdr, Style::default()),
+        ]);
+    }
+    hdr_cells.extend([vsep(), Cell::from("Status")]);
     let header = Row::new(hdr_cells)
         .style(Style::new().fg(pal().accent).bg(pal().hdr_bg).bold())
         .bottom_margin(1);
@@ -492,15 +576,6 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
                 cells.push(vsep());
                 cells.push(right(txt, st));
             }
-            let (tot_txt, tot_st) = if r.all_absent {
-                ("A".into(), Style::new().fg(pal().absent_fg).bold())
-            } else if !r.has_any {
-                ("—".into(), Style::new().fg(pal().muted))
-            } else if cs.is_below_pass(ri) {
-                (db::fmt((r.grand_total * 100.0).round() / 100.0), Style::new().fg(pal().fail_fg).bold())
-            } else {
-                (db::fmt((r.grand_total * 100.0).round() / 100.0), Style::new().fg(pal().pass_fg).bold())
-            };
             let (st_txt, st_style) = if r.all_absent {
                 ("Absent", Style::new().fg(pal().absent_fg).bold())
             } else if cs.is_below_pass(ri) {
@@ -512,12 +587,36 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
             } else {
                 ("Pending", Style::new().fg(pal().muted))
             };
-            cells.extend([
-                vsep(),
-                right(tot_txt, tot_st),
-                vsep(),
-                Cell::from(st_txt).style(st_style),
-            ]);
+            let (tot_txt, tot_st) = if r.all_absent {
+                ("A".into(), Style::new().fg(pal().absent_fg).bold())
+            } else if !r.has_any {
+                ("—".into(), Style::new().fg(pal().muted))
+            } else if cs.is_below_pass(ri) {
+                (db::fmt((r.grand_total * 100.0).round() / 100.0), Style::new().fg(pal().fail_fg).bold())
+            } else {
+                (db::fmt((r.grand_total * 100.0).round() / 100.0), Style::new().fg(pal().pass_fg).bold())
+            };
+            cells.extend([vsep(), right(tot_txt, tot_st)]);
+            if split {
+                let part = |any: bool, absent: bool, total: f64| {
+                    if absent {
+                        ("A".to_string(), Style::new().fg(pal().absent_fg).bold())
+                    } else if !any {
+                        ("—".to_string(), Style::new().fg(pal().muted))
+                    } else {
+                        (db::fmt((total * 100.0).round() / 100.0), Style::new().fg(pal().fg))
+                    }
+                };
+                let (th_txt, th_st) = part(r.theory_any, r.theory_absent, r.theory_total);
+                let (pr_txt, pr_st) = part(r.practical_any, r.practical_absent, r.practical_total);
+                cells.extend([
+                    vsep(),
+                    right(th_txt, th_st),
+                    vsep(),
+                    right(pr_txt, pr_st),
+                ]);
+            }
+            cells.extend([vsep(), Cell::from(st_txt).style(st_style)]);
             let row = Row::new(cells);
             if selected {
                 row.style(sel_row())
@@ -540,12 +639,16 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
     for _ in 0..n_vis {
         widths.extend([Constraint::Length(3), Constraint::Length(col_w)]);
     }
-    widths.extend([
-        Constraint::Length(3),
-        Constraint::Length(grand_w),
-        Constraint::Length(3),
-        Constraint::Length(status_w),
-    ]);
+    widths.extend([Constraint::Length(3), Constraint::Length(grand_w)]);
+    if split {
+        widths.extend([
+            Constraint::Length(3),
+            Constraint::Length(split_col_w),
+            Constraint::Length(3),
+            Constraint::Length(split_col_w),
+        ]);
+    }
+    widths.extend([Constraint::Length(3), Constraint::Length(status_w)]);
 
     let table = Table::new(rows, widths).column_spacing(0).header(header).block(block);
     f.render_stateful_widget(table, table_area, &mut cs.table_state);

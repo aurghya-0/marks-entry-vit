@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection};
+use std::collections::{HashMap, HashSet};
 
 use super::*;
 
@@ -6,9 +7,12 @@ const BATCH_SELECT: &str = "SELECT b.id, COALESCE(cb.name, b.name), b.num_studen
     (SELECT COUNT(*) FROM marks m WHERE m.batch_id = b.id AND m.marks IS NULL AND m.absent = 0)
   + (SELECT COUNT(DISTINCT m.row_idx) FROM marks m WHERE m.batch_id = b.id AND m.student_id = ''),
     b.pass_marks, b.max_marks, b.co_map, b.co_target,
-    COALESCE(b.group_id, 0), COALESCE(NULLIF(b.exam_name, ''), 'Assessment 1'), b.weight_marks
+    COALESCE(b.group_id, 0), COALESCE(NULLIF(b.exam_name, ''), 'Assessment 1'), b.weight_marks,
+    b.exam_date, b.exam_from, b.exam_to, b.section_ids, b.exam_type,
+    b.subject_id, COALESCE(sub.name, ''), COALESCE(sub.code, '')
     FROM batches b
-    LEFT JOIN course_batches cb ON cb.id = b.group_id";
+    LEFT JOIN course_batches cb ON cb.id = b.group_id
+    LEFT JOIN subjects sub ON sub.id = b.subject_id";
 
 const GROUP_SELECT: &str = "SELECT cb.id, cb.name, cb.created_at,
     (SELECT COUNT(*) FROM batches b WHERE b.group_id = cb.id),
@@ -116,6 +120,7 @@ fn batch_from_row(r: &rusqlite::Row) -> rusqlite::Result<BatchInfo> {
     };
     let weight_raw: Option<f64> = r.get(12)?;
     let weight_marks = weight_raw.filter(|w| w.is_finite() && *w > 0.0);
+    let section_raw: String = r.get(16)?;
     Ok(BatchInfo {
         id: r.get(0)?,
         group_id: r.get(10)?,
@@ -129,6 +134,14 @@ fn batch_from_row(r: &rusqlite::Row) -> rusqlite::Result<BatchInfo> {
         co_map: decode_co_map(&co_raw, questions),
         co_target,
         weight_marks,
+        exam_date: r.get(13)?,
+        exam_from: r.get(14)?,
+        exam_to: r.get(15)?,
+        section_ids: decode_ids(&section_raw),
+        subject: r.get(19)?,
+        subject_code: r.get(20)?,
+        subject_id: r.get(18)?,
+        exam_type: ExamType::parse(&r.get::<_, String>(17)?).unwrap_or_default(),
     })
 }
 
@@ -328,6 +341,185 @@ pub fn rename_assessment(conn: &Connection, id: i64, exam_name: &str) -> rusqlit
 pub fn set_weight_marks(conn: &Connection, id: i64, weight_marks: Option<f64>) -> rusqlite::Result<()> {
     conn.execute("UPDATE batches SET weight_marks = ?1 WHERE id = ?2", params![weight_marks, id])?;
     Ok(())
+}
+
+/// Saves the subject and theory/practical type of an assessment. The subject is
+/// matched by code or name, and created (name only) when it does not exist yet.
+pub fn set_exam_meta(conn: &Connection, id: i64, subject: &str, exam_type: ExamType) -> rusqlite::Result<()> {
+    let group_id: i64 = conn
+        .query_row("SELECT COALESCE(group_id, 0) FROM batches WHERE id = ?1", [id], |r| r.get(0))
+        .unwrap_or(0);
+    let subject_id = resolve_subject(conn, group_id, subject)?;
+    set_subject(conn, id, subject_id)?;
+    set_exam_type(conn, id, exam_type)
+}
+
+pub fn set_subject(conn: &Connection, id: i64, subject_id: Option<i64>) -> rusqlite::Result<()> {
+    conn.execute("UPDATE batches SET subject_id = ?1 WHERE id = ?2", params![subject_id, id])?;
+    Ok(())
+}
+
+pub fn set_exam_type(conn: &Connection, id: i64, exam_type: ExamType) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE batches SET exam_type = ?1 WHERE id = ?2",
+        params![exam_type.label(), id],
+    )?;
+    Ok(())
+}
+
+/// Saves the exam schedule and the sections it covers (empty = every section).
+pub fn set_exam_details(    conn: &Connection,
+    id: i64,
+    date: &str,
+    from: &str,
+    to: &str,
+    section_ids: &[i64],
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE batches SET exam_date = ?1, exam_from = ?2, exam_to = ?3, section_ids = ?4 WHERE id = ?5",
+        params![date.trim(), from.trim(), to.trim(), encode_ids(section_ids), id],
+    )?;
+    Ok(())
+}
+
+pub fn exam_section_ids(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
+    let raw: String = conn
+        .query_row("SELECT section_ids FROM batches WHERE id = ?1", [id], |r| r.get(0))
+        .unwrap_or_default();
+    Ok(decode_ids(&raw))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SectionApply {
+    pub total: usize,
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// Works out which students belong to an exam when it covers `section_ids`
+/// (empty = all): roll order plus the marks already entered per roll.
+type SelectionPlan = (
+    BatchInfo,
+    Vec<Row>,
+    Vec<String>,
+    HashMap<String, (Vec<Option<f64>>, bool)>,
+);
+
+fn selection_plan(
+    conn: &Connection,
+    id: i64,
+    section_ids: &[i64],
+) -> rusqlite::Result<Option<SelectionPlan>> {
+    let Some((info, rows)) = load(conn, id)? else { return Ok(None) };
+    let roster = load_students(conn, id)?;
+    let sections = load_sections(conn, info.group_id)?;
+    let selected: Vec<&Section> = sections.iter().filter(|s| section_ids.contains(&s.id)).collect();
+
+    // Roll order: the roster when present, otherwise the rolls already in the exam.
+    let mut base: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    for roll in roster
+        .iter()
+        .map(|s| s.roll_number.clone())
+        .chain(rows.iter().map(|r| r.0.clone()))
+    {
+        let t = roll.trim().to_string();
+        if !t.is_empty() && seen.insert(t.to_ascii_lowercase()) {
+            base.push(t);
+        }
+    }
+    let desired: Vec<String> = base
+        .into_iter()
+        .filter(|roll| section_ids.is_empty() || selected.iter().any(|s| s.contains(roll)))
+        .collect();
+    if desired.is_empty() {
+        return Ok(None);
+    }
+
+    let mut marks_by_roll: HashMap<String, (Vec<Option<f64>>, bool)> = HashMap::new();
+    for (roll, marks, absent) in &rows {
+        let key = roll.trim().to_ascii_lowercase();
+        if !key.is_empty() {
+            marks_by_roll
+                .entry(key)
+                .or_insert_with(|| (marks.clone(), *absent));
+        }
+    }
+    Ok(Some((info, rows, desired, marks_by_roll)))
+}
+
+/// How many students outside the chosen sections already have marks (and would
+/// be removed from the exam), so the UI can ask before applying.
+pub fn section_selection_marks_removed(
+    conn: &Connection,
+    id: i64,
+    section_ids: &[i64],
+) -> rusqlite::Result<usize> {
+    let Some((_, rows, desired, _)) = selection_plan(conn, id, section_ids)? else { return Ok(0) };
+    let desired_keys: HashSet<String> = desired.iter().map(|r| r.to_ascii_lowercase()).collect();
+    Ok(rows
+        .iter()
+        .filter(|(roll, marks, absent)| {
+            let key = roll.trim().to_ascii_lowercase();
+            !key.is_empty()
+                && !desired_keys.contains(&key)
+                && (marks.iter().any(|m| m.is_some()) || *absent)
+        })
+        .count())
+}
+
+/// Rebuilds the exam's student rows so only students of the chosen sections remain
+/// (an empty selection means every student). Marks are kept by roll number.
+pub fn apply_section_selection(
+    conn: &Connection,
+    id: i64,
+    section_ids: &[i64],
+) -> rusqlite::Result<Option<SectionApply>> {
+    let Some((info, rows, desired, marks_by_roll)) = selection_plan(conn, id, section_ids)? else {
+        return Ok(None);
+    };
+    let existing_keys: HashSet<String> = rows
+        .iter()
+        .map(|(roll, _, _)| roll.trim().to_ascii_lowercase())
+        .filter(|k| !k.is_empty())
+        .collect();
+    let desired_keys: HashSet<String> = desired.iter().map(|r| r.to_ascii_lowercase()).collect();
+    let removed = existing_keys.difference(&desired_keys).count();
+    let added = desired_keys.difference(&existing_keys).count();
+    if removed == 0 && added == 0 {
+        return Ok(Some(SectionApply { total: desired.len(), added: 0, removed: 0 }));
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM marks WHERE batch_id = ?1", [id])?;
+    {
+        let mut ins = tx.prepare(
+            "INSERT INTO marks (batch_id, row_idx, student_id, question, marks, absent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for (ri, roll) in desired.iter().enumerate() {
+            let (marks, absent) = marks_by_roll
+                .get(&roll.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_else(|| (vec![None; info.questions], false));
+            for q in 1..=info.questions {
+                ins.execute(params![
+                    id,
+                    ri as i64,
+                    roll,
+                    q as i64,
+                    if absent { None } else { marks.get(q - 1).copied().flatten() },
+                    absent as i64
+                ])?;
+            }
+        }
+    }
+    tx.execute(
+        "UPDATE batches SET num_students = ?1 WHERE id = ?2",
+        params![desired.len() as i64, id],
+    )?;
+    tx.commit()?;
+    Ok(Some(SectionApply { total: desired.len(), added, removed }))
 }
 
 pub fn set_group_pass_marks(conn: &Connection, group_id: i64, pass_marks: Option<f64>) -> rusqlite::Result<()> {

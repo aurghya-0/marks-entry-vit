@@ -6,9 +6,19 @@ impl App {
         let headers: Vec<String> = cs
             .assessments
             .iter()
-            .map(|a| match a.effective_max() {
-                Some(m) => format!("{} (/{})", a.exam_name, db::fmt(m)),
-                None => a.exam_name.clone(),
+            .map(|a| {
+                let mut label = String::new();
+                let subject = a.subject_label();
+                if !subject.is_empty() {
+                    label.push_str(&subject);
+                    label.push_str(" · ");
+                }
+                label.push_str(&a.exam_name);
+                label.push_str(&format!(" [{}]", a.exam_type.short()));
+                match a.effective_max() {
+                    Some(m) => format!("{label} (/{})", db::fmt(m)),
+                    None => label,
+                }
             })
             .collect();
         let rows: Vec<db::ConsolidatedCsvRow> = cs
@@ -16,6 +26,7 @@ impl App {
             .iter()
             .map(|&ri| {
                 let r = &cs.rows[ri];
+                let show_split = cs.has_practical();
                 let scores = r
                     .cells
                     .iter()
@@ -54,6 +65,27 @@ impl App {
                     scores,
                     grand_total,
                     status: status.into(),
+                    section: r.section.clone(),
+                    group_number: r.group_number.clone(),
+                    project_title: r.project_title.clone(),
+                    theory_total: if !show_split {
+                        String::new()
+                    } else if r.all_absent {
+                        "A".into()
+                    } else if r.theory_any {
+                        db::fmt((r.theory_total * 100.0).round() / 100.0)
+                    } else {
+                        String::new()
+                    },
+                    practical_total: if !show_split {
+                        String::new()
+                    } else if r.all_absent {
+                        "A".into()
+                    } else if r.practical_any {
+                        db::fmt((r.practical_total * 100.0).round() / 100.0)
+                    } else {
+                        String::new()
+                    },
                 }
             })
             .collect();

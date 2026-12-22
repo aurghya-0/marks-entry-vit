@@ -28,8 +28,37 @@ pub fn open_at(path: &std::path::Path) -> Result<Connection, Box<dyn std::error:
         std::fs::create_dir_all(dir)?;
     }
     let conn = Connection::open(path)?;
+    // Durable enough without fsyncing every keystroke, and WAL keeps readers from blocking.
+    let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap_or_default();
+    conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
+    backup_before_migration(&conn, path)?;
     init_schema(&conn)?;
+    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
     Ok(conn)
+}
+
+/// Current schema version; bump it whenever `init_schema` learns a new migration.
+const SCHEMA_VERSION: i32 = 1;
+
+/// Copies the database next to itself (`<name>.db.bak`) before a schema upgrade, so a
+/// failed migration can never lose entered marks.
+fn backup_before_migration(conn: &Connection, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let exists = path.exists() && std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+    if !exists || path.as_os_str() == ":memory:" {
+        return Ok(());
+    }
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    let mut backup = path.to_path_buf();
+    backup.set_file_name(format!(
+        "{}.bak",
+        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "marks.db".into())
+    ));
+    let _ = std::fs::remove_file(&backup);
+    conn.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()])?;
+    Ok(())
 }
 
 /// Copies a `marks.db` from the current directory into the home folder once,
@@ -78,7 +107,14 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
              co_target REAL NOT NULL DEFAULT 50.0,
              group_id INTEGER REFERENCES course_batches(id) ON DELETE CASCADE,
              exam_name TEXT NOT NULL DEFAULT '',
-             weight_marks REAL
+             weight_marks REAL,
+             exam_date TEXT NOT NULL DEFAULT '',
+             exam_from TEXT NOT NULL DEFAULT '',
+             exam_to TEXT NOT NULL DEFAULT '',
+             section_ids TEXT NOT NULL DEFAULT '',
+             subject TEXT NOT NULL DEFAULT '',
+             exam_type TEXT NOT NULL DEFAULT 'Theory',
+             subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL
          );",
     )?;
     if !table_column_exists(conn, "batches", "pass_marks")? {
@@ -101,6 +137,20 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     }
     if !table_column_exists(conn, "batches", "weight_marks")? {
         conn.execute("ALTER TABLE batches ADD COLUMN weight_marks REAL", [])?;
+    }
+    for col in ["exam_date", "exam_from", "exam_to", "section_ids", "subject"] {
+        if !table_column_exists(conn, "batches", col)? {
+            conn.execute(
+                &format!("ALTER TABLE batches ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"),
+                [],
+            )?;
+        }
+    }
+    if !table_column_exists(conn, "batches", "exam_type")? {
+        conn.execute("ALTER TABLE batches ADD COLUMN exam_type TEXT NOT NULL DEFAULT 'Theory'", [])?;
+    }
+    if !table_column_exists(conn, "batches", "subject_id")? {
+        conn.execute("ALTER TABLE batches ADD COLUMN subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL", [])?;
     }
     for col in [
         "ff_department",
@@ -174,6 +224,37 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         "CREATE TABLE IF NOT EXISTS settings (
              key TEXT PRIMARY KEY,
              value TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS sections (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             group_id INTEGER NOT NULL REFERENCES course_batches(id) ON DELETE CASCADE,
+             label TEXT NOT NULL DEFAULT '',
+             start_roll TEXT NOT NULL DEFAULT '',
+             end_roll TEXT NOT NULL DEFAULT '',
+             position INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX IF NOT EXISTS sections_group ON sections (group_id, position);
+         CREATE TABLE IF NOT EXISTS subjects (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             group_id INTEGER NOT NULL REFERENCES course_batches(id) ON DELETE CASCADE,
+             name TEXT NOT NULL DEFAULT '',
+             code TEXT NOT NULL DEFAULT '',
+             position INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX IF NOT EXISTS subjects_group ON subjects (group_id, position);
+         CREATE UNIQUE INDEX IF NOT EXISTS subjects_code ON subjects (group_id, code) WHERE code != '';
+         CREATE TABLE IF NOT EXISTS project_groups (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             group_id INTEGER NOT NULL REFERENCES course_batches(id) ON DELETE CASCADE,
+             number TEXT NOT NULL DEFAULT '',
+             title TEXT NOT NULL DEFAULT ''
+         );
+         CREATE UNIQUE INDEX IF NOT EXISTS project_groups_number ON project_groups (group_id, number);
+         CREATE TABLE IF NOT EXISTS student_project_groups (
+             group_id INTEGER NOT NULL REFERENCES course_batches(id) ON DELETE CASCADE,
+             roll_key TEXT NOT NULL,
+             group_number TEXT NOT NULL DEFAULT '',
+             PRIMARY KEY (group_id, roll_key)
          );",
     )?;
     conn.execute(
@@ -181,6 +262,42 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
          WHERE group_id = 0 AND batch_id IN (SELECT id FROM batches)",
         [],
     )?;
+
+    // Move legacy free-text subjects into the subjects table (name only; codes can be added later).
+    let legacy: Vec<(i64, i64, String)> = conn
+        .prepare(
+            "SELECT id, group_id, subject FROM batches
+             WHERE subject_id IS NULL AND subject != '' AND group_id IS NOT NULL",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (batch_id, group_id, raw) in legacy {
+        let name = raw.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM subjects WHERE group_id = ?1 AND (lower(name) = lower(?2) OR lower(code) = lower(?2)) LIMIT 1",
+                params![group_id, name],
+                |r| r.get(0),
+            )
+            .ok();
+        let subject_id = match existing {
+            Some(id) => id,
+            None => {
+                conn.execute(
+                    "INSERT INTO subjects (group_id, name) VALUES (?1, ?2)",
+                    params![group_id, name],
+                )?;
+                conn.last_insert_rowid()
+            }
+        };
+        conn.execute(
+            "UPDATE batches SET subject_id = ?1, subject = '' WHERE id = ?2",
+            params![subject_id, batch_id],
+        )?;
+    }
     Ok(())
 }
 

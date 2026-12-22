@@ -141,7 +141,7 @@ pub struct QueryState {
     pub batches: Vec<BatchInfo>,
     pub records: Vec<QueryRecord>,
     pub filtered: Vec<usize>,
-    /// 0: Search, 1: Batch, 2: Status, 3: Min total, 4: Max total, 5: Sort, 6: Exam
+    /// 0: Search, 1: Batch, 2: Status, 3: Min total, 4: Max total, 5: Sort, 6: Exam, 7: Subject
     pub focus: usize,
     pub search: String,
     pub batch_id: Option<i64>,
@@ -150,6 +150,7 @@ pub struct QueryState {
     pub max_total: String,
     pub sort: QuerySort,
     pub exam: Option<String>,
+    pub subject: Option<String>,
     pub sel: usize,
     pub table_state: TableState,
     pub return_to: Screen,
@@ -169,6 +170,7 @@ impl Default for QueryState {
             max_total: String::new(),
             sort: QuerySort::TotalDesc,
             exam: None,
+            subject: None,
             sel: 0,
             table_state: TableState::default(),
             return_to: Screen::Menu,
@@ -200,6 +202,23 @@ impl QueryState {
             .filter(|r| self.batch_id.map_or(true, |bid| r.batch_id == bid))
             .map(|r| r.exam_name.clone())
             .filter(|e| !e.trim().is_empty())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    pub fn subject_label(&self) -> String {
+        self.subject.clone().unwrap_or_else(|| "All subjects".into())
+    }
+
+    pub fn subject_options(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .records
+            .iter()
+            .filter(|r| self.batch_id.map_or(true, |bid| r.batch_id == bid))
+            .map(|r| db::subject_label(&r.subject, &r.subject_code))
+            .filter(|s| !s.trim().is_empty())
             .collect();
         v.sort();
         v.dedup();
@@ -247,10 +266,21 @@ impl QueryState {
                         return false;
                     }
                 }
+                if let Some(ref subject) = self.subject {
+                    if &db::subject_label(&r.subject, &r.subject_code) != subject {
+                        return false;
+                    }
+                }
                 if !terms.is_empty() {
                     let haystack = format!(
-                        "{} {} {} {} {}",
-                        r.roll_number, r.prn, r.name, r.batch_name, r.exam_name
+                        "{} {} {} {} {} {} {}",
+                        r.roll_number,
+                        r.prn,
+                        r.name,
+                        r.batch_name,
+                        r.exam_name,
+                        r.subject,
+                        r.exam_type.label()
                     )
                     .to_ascii_lowercase();
                     if !terms.iter().all(|t| haystack.contains(t)) {
@@ -376,6 +406,10 @@ impl App {
         if q.exam.as_ref().is_some_and(|e| !exams.contains(e)) {
             q.exam = None;
         }
+        let subjects = q.subject_options();
+        if q.subject.as_ref().is_some_and(|s| !subjects.contains(s)) {
+            q.subject = None;
+        }
     }
 
     pub(super) fn cycle_query_exam(&mut self, forward: bool) {
@@ -389,6 +423,23 @@ impl App {
         choices.extend(options.into_iter().map(Some));
         let i = choices.iter().position(|c| *c == q.exam).unwrap_or(0);
         q.exam = if forward {
+            choices[(i + 1) % choices.len()].clone()
+        } else {
+            choices[(i + choices.len() - 1) % choices.len()].clone()
+        };
+    }
+
+    pub(super) fn cycle_query_subject(&mut self, forward: bool) {
+        let q = &mut self.query;
+        let options = q.subject_options();
+        if options.is_empty() {
+            q.subject = None;
+            return;
+        }
+        let mut choices: Vec<Option<String>> = vec![None];
+        choices.extend(options.into_iter().map(Some));
+        let i = choices.iter().position(|c| *c == q.subject).unwrap_or(0);
+        q.subject = if forward {
             choices[(i + 1) % choices.len()].clone()
         } else {
             choices[(i + choices.len() - 1) % choices.len()].clone()
@@ -439,8 +490,8 @@ impl App {
                 Screen::View if self.grid.is_some() => self.screen = Screen::View,
                 _ => self.open_menu(),
             },
-            KeyCode::Tab => self.query.focus = (self.query.focus + 1) % 7,
-            KeyCode::BackTab => self.query.focus = (self.query.focus + 6) % 7,
+            KeyCode::Tab => self.query.focus = (self.query.focus + 1) % 8,
+            KeyCode::BackTab => self.query.focus = (self.query.focus + 7) % 8,
             KeyCode::Home if !self.query.filtered.is_empty() => {
                 self.query.sel = 0;
                 self.query.table_state.select(Some(0));
@@ -579,6 +630,21 @@ impl App {
                     }
                     _ => {}
                 },
+                7 => match key.code {
+                    KeyCode::Right | KeyCode::Char(' ') => {
+                        self.cycle_query_subject(true);
+                        self.query.apply_filter();
+                    }
+                    KeyCode::Left => {
+                        self.cycle_query_subject(false);
+                        self.query.apply_filter();
+                    }
+                    KeyCode::Delete => {
+                        self.query.subject = None;
+                        self.query.apply_filter();
+                    }
+                    _ => {}
+                },
                 _ => {}
             },
         }
@@ -639,6 +705,12 @@ impl App {
                     pass_marks: g.pass_marks,
                     max_marks: g.max_marks.clone(),
                     co_map: g.co_map.clone(),
+                    section: g.section_for_row(ri).map(|s| s.label.clone()).unwrap_or_default(),
+                    group_number: g.group_for_row(ri).unwrap_or("").to_string(),
+                    project_title: g.project_title_for_row(ri).unwrap_or("").to_string(),
+                    subject: g.subject.clone(),
+                    subject_code: g.subject_code.clone(),
+                    exam_type: g.exam_type,
                 }
             })
             .collect();

@@ -1,6 +1,6 @@
 use crate::app::{
-    App, AttainMode, ConsolidatedState, Grid, GridHit, Modal, QuerySort, Screen, SortDir, SortField,
-    SortOrder, StatsSource, ABSENT,
+    App, AttainMode, ConsolidatedState, DetailsEdit, ExamSettingsState, Grid, GridHit, Modal, PaletteCommand,
+    QuerySort, Screen, SortDir, SortField, SortOrder, StatsSource, ABSENT,
 };
 use crate::db;
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Margin, Rect};

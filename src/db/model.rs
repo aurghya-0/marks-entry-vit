@@ -30,6 +30,127 @@ pub fn db_path_short() -> String {
 pub const DEFAULT_CO_TARGET: f64 = 50.0;
 pub const DEFAULT_EXAM_NAME: &str = "Assessment 1";
 
+/// What kind of exam an assessment is. Practicals are usually totalled separately
+/// from theory marks in the consolidated sheet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExamType {
+    #[default]
+    Theory,
+    Practical,
+}
+
+impl ExamType {
+    pub fn label(self) -> &'static str {
+        match self {
+            ExamType::Theory => "Theory",
+            ExamType::Practical => "Practical",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            ExamType::Theory => "T",
+            ExamType::Practical => "P",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "t" | "theory" | "the" => Some(ExamType::Theory),
+            "p" | "practical" | "practicals" | "prac" | "lab" => Some(ExamType::Practical),
+            _ => None,
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            ExamType::Theory => ExamType::Practical,
+            ExamType::Practical => ExamType::Theory,
+        }
+    }
+}
+
+/// Compares two roll numbers using case-insensitive natural ordering (numeric chunks by value).
+pub fn cmp_roll(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (ta, tb) = (a.trim(), b.trim());
+    let mut ia = ta.chars().peekable();
+    let mut ib = tb.chars().peekable();
+    loop {
+        match (ia.peek().copied(), ib.peek().copied()) {
+            (None, None) => return ta.cmp(tb),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
+                let (mut na, mut nb) = (String::new(), String::new());
+                while let Some(&c) = ia.peek() {
+                    if !c.is_ascii_digit() {
+                        break;
+                    }
+                    na.push(c);
+                    ia.next();
+                }
+                while let Some(&c) = ib.peek() {
+                    if !c.is_ascii_digit() {
+                        break;
+                    }
+                    nb.push(c);
+                    ib.next();
+                }
+                let za = na.trim_start_matches('0');
+                let zb = nb.trim_start_matches('0');
+                let ord = za.len().cmp(&zb.len()).then_with(|| za.cmp(zb));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(ca), Some(cb)) => {
+                let ord = ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase());
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+                ia.next();
+                ib.next();
+            }
+        }
+    }
+}
+
+/// A section of a batch, identified by an inclusive roll-number range (e.g. for practicals).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub id: i64,
+    pub label: String,
+    pub start_roll: String,
+    pub end_roll: String,
+}
+
+impl Section {
+    /// `start_roll` / `end_roll` may be empty to leave that side open.
+    pub fn contains(&self, roll: &str) -> bool {
+        let roll = roll.trim();
+        if roll.is_empty() {
+            return false;
+        }
+        use std::cmp::Ordering;
+        let after_start = self.start_roll.trim().is_empty()
+            || cmp_roll(&self.start_roll, roll) != Ordering::Greater;
+        let before_end = self.end_roll.trim().is_empty()
+            || cmp_roll(roll, &self.end_roll) != Ordering::Greater;
+        after_start && before_end
+    }
+}
+
+/// A project group of a batch (for group subjects): a manually entered group
+/// number plus the group's project title.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectGroup {
+    pub id: i64,
+    pub number: String,
+    pub title: String,
+    pub members: usize,
+}
+
 /// (roll number, marks per question (None = not entered yet), absent)
 pub type Row = (String, Vec<Option<f64>>, bool);
 
@@ -38,6 +159,30 @@ pub struct StudentInfo {
     pub prn: String,
     pub name: String,
     pub roll_number: String,
+}
+
+/// Display label for a subject: `Name (CODE)`, or whichever part exists.
+pub fn subject_label(name: &str, code: &str) -> String {
+    match (name.trim(), code.trim()) {
+        ("", "") => String::new(),
+        (name, "") => name.to_string(),
+        ("", code) => code.to_string(),
+        (name, code) => format!("{name} ({code})"),
+    }
+}
+
+/// A subject of a batch, with a name and an optional code.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Subject {
+    pub id: i64,
+    pub name: String,
+    pub code: String,
+}
+
+impl Subject {
+    pub fn label(&self) -> String {
+        subject_label(&self.name, &self.code)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +201,15 @@ pub struct QueryRecord {
     pub pass_marks: Option<f64>,
     pub max_marks: Vec<Option<f64>>,
     pub co_map: Vec<Option<String>>,
+    /// Section label (from the batch's roll ranges), if any.
+    pub section: String,
+    /// Project group number and title for group subjects, if any.
+    pub group_number: String,
+    pub project_title: String,
+    /// Subject and theory/practical type of the assessment.
+    pub subject: String,
+    pub subject_code: String,
+    pub exam_type: ExamType,
 }
 
 impl QueryRecord {
@@ -151,9 +305,50 @@ pub struct BatchInfo {
     pub co_target: f64,
     /// Optional scaled/weighted marks target for consolidated batch totals (e.g. scale /30 -> 20).
     pub weight_marks: Option<f64>,
+    /// Exam schedule: date (`YYYY-MM-DD`) and time window (`HH:MM`), all optional.
+    pub exam_date: String,
+    pub exam_from: String,
+    pub exam_to: String,
+    /// Sections this exam covers (ids of `sections`); empty = every section.
+    pub section_ids: Vec<i64>,
+    /// Subject this exam belongs to, e.g. "Data Structures".
+    pub subject: String,
+    /// Code of the subject (e.g. "DS201") and its id, when set.
+    pub subject_code: String,
+    pub subject_id: Option<i64>,
+    pub exam_type: ExamType,
+}
+
+/// Parses a comma-separated list of ids (used for the exam's section selection).
+pub fn decode_ids(raw: &str) -> Vec<i64> {
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        if let Ok(id) = part.trim().parse::<i64>() {
+            if id > 0 && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
+pub fn encode_ids(ids: &[i64]) -> String {
+    ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",")
 }
 
 impl BatchInfo {
+    pub fn subject_label(&self) -> String {
+        subject_label(&self.subject, &self.subject_code)
+    }
+
+    pub fn subject_short(&self) -> String {
+        if self.subject_code.trim().is_empty() {
+            self.subject.trim().to_string()
+        } else {
+            self.subject_code.trim().to_string()
+        }
+    }
+
     pub fn raw_max_total(&self) -> Option<f64> {
         if self.max_marks.is_empty() {
             return None;

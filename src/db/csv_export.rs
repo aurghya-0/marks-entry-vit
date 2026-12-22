@@ -50,6 +50,18 @@ pub fn export_csv_ordered(conn: &Connection, id: i64, order: Option<&[usize]>) -
         .map(|s| (s.roll_number.trim().to_ascii_lowercase(), s))
         .collect();
     let has_students = !students.is_empty();
+    let (sections, project_groups, student_groups) = if info.group_id > 0 {
+        (
+            load_sections(conn, info.group_id)?,
+            load_project_groups(conn, info.group_id)?,
+            load_student_groups(conn, info.group_id)?,
+        )
+    } else {
+        (Vec::new(), Vec::new(), HashMap::new())
+    };
+    let has_sections = !sections.is_empty();
+    let has_groups = !project_groups.is_empty() || !student_groups.is_empty();
+    let show_meta = !info.subject.trim().is_empty() || info.exam_type == ExamType::Practical;
 
     let filename = format!("{}.csv", assessment_export_stem(&info, id));
     let path = batch_export_path(&info.name, "assessments", &filename)?;
@@ -59,15 +71,27 @@ pub fn export_csv_ordered(conn: &Connection, id: i64, order: Option<&[usize]>) -
     } else {
         vec!["Roll Number".to_string()]
     };
+    if show_meta {
+        header.push("Subject".into());
+        header.push("Type".into());
+    }
+    if has_sections {
+        header.push("Section".into());
+    }
     header.extend((1..=info.questions).map(|q| format!("Q{q}")));
     header.push("Total".into());
+    if has_groups {
+        header.push("Group".into());
+        header.push("Project".into());
+    }
     w.write_record(&header)?;
     let default_order: Vec<usize> = (0..rows.len()).collect();
     let indices = order.unwrap_or(&default_order);
     for &ri in indices {
         let Some((roll, marks, absent)) = rows.get(ri) else { continue };
+        let key = roll.trim().to_ascii_lowercase();
         let mut rec = if has_students {
-            let st = by_roll.get(&roll.trim().to_ascii_lowercase()).copied();
+            let st = by_roll.get(&key).copied();
             vec![
                 st.map(|s| s.prn.clone()).unwrap_or_default(),
                 st.map(|s| s.name.clone()).unwrap_or_default(),
@@ -76,12 +100,29 @@ pub fn export_csv_ordered(conn: &Connection, id: i64, order: Option<&[usize]>) -
         } else {
             vec![roll.clone()]
         };
+        if show_meta {
+            rec.push(info.subject.clone());
+            rec.push(info.exam_type.label().into());
+        }
+        if has_sections {
+            rec.push(
+                section_for_roll(&sections, roll)
+                    .map(|s| s.label.clone())
+                    .unwrap_or_default(),
+            );
+        }
         if *absent {
             rec.extend(marks.iter().map(|_| "A".to_string()));
             rec.push("A".into());
         } else {
             rec.extend(marks.iter().map(|m| m.map(fmt).unwrap_or_default()));
             rec.push(fmt(marks.iter().flatten().sum()));
+        }
+        if has_groups {
+            let group_no = student_groups.get(&key).cloned().unwrap_or_default();
+            let title = project_title(&project_groups, &group_no).unwrap_or("").to_string();
+            rec.push(group_no);
+            rec.push(title);
         }
         w.write_record(&rec)?;
     }
@@ -131,6 +172,12 @@ pub struct ConsolidatedCsvRow {
     pub scores: Vec<String>,
     pub grand_total: String,
     pub status: String,
+    pub section: String,
+    pub group_number: String,
+    pub project_title: String,
+    /// Grand total split by exam type (empty when not applicable).
+    pub theory_total: String,
+    pub practical_total: String,
 }
 
 pub fn export_consolidated_csv(
@@ -151,15 +198,29 @@ pub fn export_consolidated_csv_to(
     assessment_headers: &[String],
     rows: &[ConsolidatedCsvRow],
 ) -> Result<String, Box<dyn Error>> {
+    let has_section = rows.iter().any(|r| !r.section.is_empty());
+    let has_group = rows.iter().any(|r| !r.group_number.is_empty());
+    let has_split = rows.iter().any(|r| !r.practical_total.is_empty());
     let mut w = csv::Writer::from_path(path)?;
     let mut header = if has_roster {
         vec!["PRN".to_string(), "Name".to_string(), "Roll Number".to_string()]
     } else {
         vec!["Roll Number".to_string()]
     };
+    if has_section {
+        header.push("Section".into());
+    }
     header.extend(assessment_headers.iter().cloned());
     header.push("Grand Total".into());
+    if has_split {
+        header.push("Theory".into());
+        header.push("Practical".into());
+    }
     header.push("Status".into());
+    if has_group {
+        header.push("Group".into());
+        header.push("Project".into());
+    }
     w.write_record(&header)?;
     for r in rows {
         let mut rec = if has_roster {
@@ -167,9 +228,20 @@ pub fn export_consolidated_csv_to(
         } else {
             vec![r.roll_number.clone()]
         };
+        if has_section {
+            rec.push(r.section.clone());
+        }
         rec.extend(r.scores.iter().cloned());
         rec.push(r.grand_total.clone());
+        if has_split {
+            rec.push(r.theory_total.clone());
+            rec.push(r.practical_total.clone());
+        }
         rec.push(r.status.clone());
+        if has_group {
+            rec.push(r.group_number.clone());
+            rec.push(r.project_title.clone());
+        }
         w.write_record(&rec)?;
     }
     w.flush()?;
@@ -224,13 +296,25 @@ pub fn load_all_records(conn: &Connection) -> rusqlite::Result<(Vec<BatchInfo>, 
             .into_iter()
             .map(|s| (s.roll_number.trim().to_ascii_lowercase(), s))
             .collect();
+        let (sections, project_groups, student_groups) = if info.group_id > 0 {
+            (
+                load_sections(conn, info.group_id)?,
+                load_project_groups(conn, info.group_id)?,
+                load_student_groups(conn, info.group_id)?,
+            )
+        } else {
+            (Vec::new(), Vec::new(), HashMap::new())
+        };
         for (ri, (roll, marks, absent)) in rows.into_iter().enumerate() {
             let has_marks = marks.iter().any(|m| m.is_some());
             if roll.trim().is_empty() && !has_marks && !absent {
                 continue;
             }
-            let st = by_roll.get(&roll.trim().to_ascii_lowercase());
+            let key = roll.trim().to_ascii_lowercase();
+            let st = by_roll.get(&key);
             let total: f64 = marks.iter().flatten().sum();
+            let group_number = student_groups.get(&key).cloned().unwrap_or_default();
+            let project_title = project_title(&project_groups, &group_number).unwrap_or("").to_string();
             records.push(QueryRecord {
                 batch_id: info.id,
                 batch_name: info.name.clone(),
@@ -246,6 +330,14 @@ pub fn load_all_records(conn: &Connection) -> rusqlite::Result<(Vec<BatchInfo>, 
                 pass_marks: info.pass_marks,
                 max_marks: info.max_marks.clone(),
                 co_map: info.co_map.clone(),
+                section: section_for_roll(&sections, &key)
+                    .map(|s| s.label.clone())
+                    .unwrap_or_default(),
+                group_number,
+                project_title,
+                subject: info.subject.clone(),
+                subject_code: info.subject_code.clone(),
+                exam_type: info.exam_type,
             });
         }
     }
@@ -260,6 +352,12 @@ pub fn export_query_csv(records: &[&QueryRecord]) -> Result<String, Box<dyn Erro
 
 pub fn export_query_csv_to(records: &[&QueryRecord], path: &str) -> Result<String, Box<dyn Error>> {
     let max_q = records.iter().map(|r| r.marks.len()).max().unwrap_or(0);
+    let has_section = records.iter().any(|r| !r.section.is_empty());
+    let has_group = records.iter().any(|r| !r.group_number.is_empty());
+    let has_meta = records
+        .iter()
+        .any(|r| !r.subject.is_empty() || r.exam_type == ExamType::Practical);
+    let has_subject_code = records.iter().any(|r| !r.subject_code.is_empty());
     let mut w = csv::Writer::from_path(path)?;
     let mut header = vec![
         "Batch".to_string(),
@@ -267,9 +365,23 @@ pub fn export_query_csv_to(records: &[&QueryRecord], path: &str) -> Result<Strin
         "Name".to_string(),
         "Roll Number".to_string(),
     ];
+    if has_meta {
+        header.push("Subject".into());
+        if has_subject_code {
+            header.push("Subject Code".into());
+        }
+        header.push("Type".into());
+    }
+    if has_section {
+        header.push("Section".into());
+    }
     header.extend((1..=max_q).map(|q| format!("Q{q}")));
     header.push("Total".into());
     header.push("Status".into());
+    if has_group {
+        header.push("Group".into());
+        header.push("Project".into());
+    }
     w.write_record(&header)?;
     for r in records {
         let mut rec = vec![
@@ -278,6 +390,16 @@ pub fn export_query_csv_to(records: &[&QueryRecord], path: &str) -> Result<Strin
             r.name.clone(),
             r.roll_number.clone(),
         ];
+        if has_meta {
+            rec.push(r.subject.clone());
+            if has_subject_code {
+                rec.push(r.subject_code.clone());
+            }
+            rec.push(r.exam_type.label().into());
+        }
+        if has_section {
+            rec.push(r.section.clone());
+        }
         if r.absent {
             rec.extend((0..max_q).map(|q| if q < r.marks.len() { "A".into() } else { String::new() }));
             rec.push("A".into());
@@ -298,6 +420,10 @@ pub fn export_query_csv_to(records: &[&QueryRecord], path: &str) -> Result<Strin
                 "Pending"
             };
             rec.push(status.into());
+        }
+        if has_group {
+            rec.push(r.group_number.clone());
+            rec.push(r.project_title.clone());
         }
         w.write_record(&rec)?;
     }

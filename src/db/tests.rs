@@ -220,6 +220,11 @@ use super::*;
                 scores: vec!["16".into(), "18".into()],
                 grand_total: "34".into(),
                 status: "Pass".into(),
+                section: String::new(),
+                group_number: String::new(),
+                project_title: String::new(),
+                theory_total: String::new(),
+                practical_total: String::new(),
             }],
         )
         .unwrap();
@@ -291,6 +296,11 @@ use super::*;
                 scores: vec!["15".into()],
                 grand_total: "15".into(),
                 status: "Pass".into(),
+                section: String::new(),
+                group_number: String::new(),
+                project_title: String::new(),
+                theory_total: String::new(),
+                practical_total: String::new(),
             }],
             "Students: 1",
         )
@@ -321,6 +331,290 @@ use super::*;
         }
         let _ = std::fs::remove_file(&p_stu);
         let _ = std::fs::remove_file(&pdf_stu);
+    }
+
+    #[test]
+    fn sections_crud_and_natural_roll_ranges() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch(&conn, "CSDS-A", 1, 1, None, &[]).unwrap();
+        let gid = load(&conn, id).unwrap().unwrap().0.group_id;
+
+        let s1 = save_section(&conn, gid, None, "S1", "21BCE001", "21BCE030").unwrap();
+        save_section(&conn, gid, None, "S2", "21BCE031", "21BCE060").unwrap();
+        let sections = load_sections(&conn, gid).unwrap();
+        assert_eq!(sections.len(), 2);
+        assert_eq!(section_for_roll(&sections, "21BCE010").unwrap().label, "S1");
+        assert_eq!(section_for_roll(&sections, "21BCE031").unwrap().label, "S2");
+        assert!(section_for_roll(&sections, "21BCE060").is_some());
+        assert!(section_for_roll(&sections, "21BCE061").is_none());
+        assert!(section_for_roll(&sections, "").is_none());
+
+        // Natural ordering: 21BCE99 < 21BCE100 even though "9" > "1" as text.
+        save_section(&conn, gid, Some(s1), "S1", "21BCE001", "21BCE099").unwrap();
+        let sections = load_sections(&conn, gid).unwrap();
+        assert!(section_for_roll(&sections, "21BCE100").is_none());
+        assert_eq!(section_for_roll(&sections, "21BCE099").unwrap().label, "S1");
+
+        // Open-ended ranges are allowed.
+        save_section(&conn, gid, Some(s1), "S1", "21BCE001", "").unwrap();
+        let sections = load_sections(&conn, gid).unwrap();
+        assert!(section_for_roll(&sections, "99ZZZ").is_some());
+
+        delete_section(&conn, s1).unwrap();
+        assert_eq!(load_sections(&conn, gid).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn project_groups_assign_students_and_rename() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch(&conn, "CSDS-A", 1, 2, None, &[]).unwrap();
+        let gid = load(&conn, id).unwrap().unwrap().0.group_id;
+
+        save_project_group(&conn, gid, None, "1", "Smart attendance").unwrap();
+        save_project_group(&conn, gid, None, "2", "Campus route finder").unwrap();
+        set_student_group(&conn, gid, "21BCE001", "1").unwrap();
+        set_student_group(&conn, gid, "21BCE002", "2").unwrap();
+
+        let groups = load_project_groups(&conn, gid).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].members, 1);
+        assert_eq!(project_title(&groups, "2"), Some("Campus route finder"));
+        assert_eq!(project_title(&groups, "9"), None);
+
+        // Renaming a group number carries its students along.
+        save_project_group(&conn, gid, Some("1"), "G1", "Smart attendance v2").unwrap();
+        let groups = load_project_groups(&conn, gid).unwrap();
+        let map = load_student_groups(&conn, gid).unwrap();
+        assert_eq!(map.get("21bce001"), Some(&"G1".to_string()));
+        assert_eq!(project_title(&groups, "G1"), Some("Smart attendance v2"));
+
+        // Clearing one student's group removes the assignment.
+        set_student_group(&conn, gid, "21BCE002", "").unwrap();
+        assert_eq!(load_student_groups(&conn, gid).unwrap().len(), 1);
+
+        // Deleting the group ungroups its remaining students.
+        delete_project_group(&conn, gid, "G1").unwrap();
+        assert!(load_student_groups(&conn, gid).unwrap().is_empty());
+        assert_eq!(load_project_groups(&conn, gid).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn consolidated_csv_includes_section_and_project_group_when_present() {
+        let out = std::env::temp_dir().join(format!("consolidated_sections_{}.csv", std::process::id()));
+        export_consolidated_csv_to(
+            out.to_str().unwrap(),
+            true,
+            &["Mid Sem (/20)".into()],
+            &[ConsolidatedCsvRow {
+                prn: "231001".into(),
+                name: "Aarav".into(),
+                roll_number: "101".into(),
+                scores: vec!["16".into()],
+                grand_total: "21".into(),
+                status: "Pass".into(),
+                section: "S1".into(),
+                group_number: "G1".into(),
+                project_title: "Capstone".into(),
+                theory_total: "16".into(),
+                practical_total: "5".into(),
+            }],
+        )
+        .unwrap();
+        let txt = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert!(txt.contains("PRN,Name,Roll Number,Section,Mid Sem (/20),Grand Total,Theory,Practical,Status,Group,Project"));
+        assert!(txt.contains("231001,Aarav,101,S1,16,21,16,5,Pass,G1,Capstone"));
+    }
+
+    #[test]
+    fn query_records_and_csv_carry_section_and_project_group() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch_with_exam(&conn, "CSDS-A", "Practicals", 1, 1, None, &[]).unwrap();
+        let gid = load(&conn, id).unwrap().unwrap().0.group_id;
+        save_section(&conn, gid, None, "S1", "1", "30").unwrap();
+        save_project_group(&conn, gid, None, "G1", "Capstone").unwrap();
+        set_exam_meta(&conn, id, "Data Structures", ExamType::Practical).unwrap();
+        let sid = load_subjects(&conn, gid).unwrap()[0].id;
+        save_subject(&conn, gid, Some(sid), "Data Structures", "DS201").unwrap();
+        set_roll(&conn, id, 0, "21BCE001").unwrap();
+        set_student_group(&conn, gid, "21BCE001", "G1").unwrap();
+        set_mark(&conn, id, 0, 1, Some(9.0)).unwrap();
+
+        let (_, recs) = load_all_records(&conn).unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].section, "S1");
+        assert_eq!(recs[0].group_number, "G1");
+        assert_eq!(recs[0].project_title, "Capstone");
+        assert_eq!(recs[0].subject, "Data Structures");
+        assert_eq!(recs[0].subject_code, "DS201");
+        assert_eq!(recs[0].exam_type, ExamType::Practical);
+
+        let out = std::env::temp_dir().join(format!("marks_query_sections_{}.csv", std::process::id()));
+        let refs: Vec<&QueryRecord> = recs.iter().collect();
+        export_query_csv_to(&refs, out.to_str().unwrap()).unwrap();
+        let txt = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert!(txt.contains("Batch,PRN,Name,Roll Number,Subject,Subject Code,Type,Section,Q1,Total,Status,Group,Project"));
+        assert!(txt.contains("CSDS-A,,,21BCE001,Data Structures,DS201,Practical,S1,9,9,Entered,G1,Capstone"));
+    }
+
+    #[test]
+    fn exam_subject_and_type_persist() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 1, 2, None, &[]).unwrap();
+        let (info, _) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.exam_type, ExamType::Theory);
+        assert!(info.subject.is_empty());
+
+        set_exam_meta(&conn, id, "Data Structures", ExamType::Practical).unwrap();
+        let (info, _) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.subject, "Data Structures");
+        assert_eq!(info.exam_type, ExamType::Practical);
+        assert_eq!(ExamType::parse("practical"), Some(ExamType::Practical));
+        assert_eq!(ExamType::parse("Theory"), Some(ExamType::Theory));
+        assert_eq!(ExamType::parse("nonsense"), None);
+        assert_eq!(ExamType::Practical.toggle(), ExamType::Theory);
+    }
+
+    #[test]
+    fn exam_details_schedule_and_section_selection() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch_with_exam(&conn, "CSDS-A", "Practicals", 1, 6, None, &[]).unwrap();
+        let gid = load(&conn, id).unwrap().unwrap().0.group_id;
+        let s1 = save_section(&conn, gid, None, "S1", "21BCE001", "21BCE003").unwrap();
+        let s2 = save_section(&conn, gid, None, "S2", "21BCE004", "21BCE006").unwrap();
+        let roster: Vec<StudentInfo> = (1..=6)
+            .map(|i| StudentInfo {
+                prn: format!("23100{i}"),
+                name: format!("Student {i}"),
+                roll_number: format!("21BCE00{i}"),
+            })
+            .collect();
+        import_students(&conn, id, &roster).unwrap();
+        set_mark(&conn, id, 0, 1, Some(9.0)).unwrap();
+        set_mark(&conn, id, 3, 1, Some(8.0)).unwrap();
+
+        set_exam_details(&conn, id, "2026-12-22", "10:00", "12:00", &[s2]).unwrap();
+        let (info, _) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.exam_date, "2026-12-22");
+        assert_eq!(info.exam_from, "10:00");
+        assert_eq!(info.exam_to, "12:00");
+        assert_eq!(info.section_ids, vec![s2]);
+        assert_eq!(exam_section_ids(&conn, id).unwrap(), vec![s2]);
+
+        // Restricting to S2 keeps only those students (and keeps their marks by roll).
+        assert_eq!(section_selection_marks_removed(&conn, id, &[s2]).unwrap(), 1);
+        let applied = apply_section_selection(&conn, id, &[s2]).unwrap().unwrap();
+        assert_eq!(applied, SectionApply { total: 3, added: 0, removed: 3 });
+        let (info, rows) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.students, 3);
+        assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), vec!["21BCE004", "21BCE005", "21BCE006"]);
+        assert_eq!(rows[0].1[0], Some(8.0));
+
+        // An empty selection means all sections: the other students come back.
+        let applied = apply_section_selection(&conn, id, &[]).unwrap().unwrap();
+        assert_eq!(applied, SectionApply { total: 6, added: 3, removed: 0 });
+        let (_, rows) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(rows[0].0, "21BCE001");
+        // Marks of students removed from the exam are gone (the UI asks first).
+        assert_eq!(rows[0].1[0], None);
+
+        // A selection that matches nobody changes nothing.
+        assert!(apply_section_selection(&conn, id, &[999]).unwrap().is_none());
+
+        // Deleting a section drops it from the exams that had selected it.
+        set_exam_details(&conn, id, "", "", "", &[s1, s2]).unwrap();
+        delete_section(&conn, s2).unwrap();
+        let (info, _) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.section_ids, vec![s1]);
+    }
+
+    #[test]
+    fn subjects_have_names_codes_and_link_to_assessments() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 1, 2, None, &[]).unwrap();
+        let gid = load(&conn, id).unwrap().unwrap().0.group_id;
+
+        let ds = save_subject(&conn, gid, None, "Data Structures", "ds201").unwrap();
+        let maths = save_subject(&conn, gid, None, "Mathematics", "MA101").unwrap();
+        let subjects = load_subjects(&conn, gid).unwrap();
+        assert_eq!(subjects.len(), 2);
+        assert_eq!(subjects[0].code, "DS201"); // codes are stored uppercase
+        assert_eq!(subjects[0].label(), "Data Structures (DS201)");
+
+        // Resolve by code, name and full label.
+        assert_eq!(resolve_subject(&conn, gid, "ds201").unwrap(), Some(ds));
+        assert_eq!(resolve_subject(&conn, gid, "Data Structures").unwrap(), Some(ds));
+        assert_eq!(resolve_subject(&conn, gid, "Data Structures (DS201)").unwrap(), Some(ds));
+        assert_eq!(resolve_subject(&conn, gid, "  ").unwrap(), None);
+        // Unknown text creates a new subject.
+        let new_id = resolve_subject(&conn, gid, "Physics").unwrap().unwrap();
+        assert!(new_id != ds && new_id != maths);
+        assert_eq!(load_subjects(&conn, gid).unwrap().len(), 3);
+
+        // Duplicate codes are rejected.
+        assert!(save_subject(&conn, gid, None, "Other", "DS201").is_err());
+
+        // Linking and unlinking.
+        set_subject(&conn, id, Some(ds)).unwrap();
+        let (info, _) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.subject, "Data Structures");
+        assert_eq!(info.subject_code, "DS201");
+        assert_eq!(info.subject_id, Some(ds));
+        delete_subject(&conn, ds).unwrap();
+        let (info, _) = load(&conn, id).unwrap().unwrap();
+        assert!(info.subject.is_empty() && info.subject_code.is_empty() && info.subject_id.is_none());
+    }
+
+    #[test]
+    fn legacy_subject_text_is_migrated_to_the_subjects_table() {
+        let path = std::env::temp_dir().join(format!("marks_subject_migration_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let id = {
+            let conn = open_at(&path).unwrap();
+            let id = create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 1, 1, None, &[]).unwrap();
+            conn.execute(
+                "UPDATE batches SET subject = 'Data Structures' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+            id
+        };
+        let conn = open_at(&path).unwrap();
+        let (info, _) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.subject, "Data Structures");
+        let subjects = load_subjects(&conn, info.group_id).unwrap();
+        assert_eq!(subjects.len(), 1);
+        assert_eq!(subjects[0].name, "Data Structures");
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn file_databases_use_wal_and_back_up_before_schema_upgrades() {
+        let path = std::env::temp_dir().join(format!("marks_wal_backup_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = open_at(&path).unwrap();
+            let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+            assert_eq!(mode.to_ascii_lowercase(), "wal");
+            create_batch(&conn, "CSDS-A", 1, 1, None, &[]).unwrap();
+            // Pretend this database predates the current schema version.
+            conn.execute_batch("PRAGMA user_version = 0;").unwrap();
+        }
+        let backup = std::env::temp_dir().join(format!("marks_wal_backup_{}.db.bak", std::process::id()));
+        let _ = std::fs::remove_file(&backup);
+        let conn = open_at(&path).unwrap();
+        assert!(backup.exists(), "a pre-migration backup should be written");
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 1);
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&backup);
+        for suffix in ["-wal", "-shm"] {
+            let p = std::env::temp_dir().join(format!("marks_wal_backup_{}.db{suffix}", std::process::id()));
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     #[test]
@@ -405,4 +699,64 @@ use super::*;
             let _ = std::fs::remove_file(&p);
             let _ = std::fs::remove_file(&pdf);
         }
+    }
+    #[test]
+    fn roster_reimport_merges_by_roll_and_keeps_assignments() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch(&conn, "CSDS-A", 1, 2, None, &[]).unwrap();
+        let gid = load(&conn, id).unwrap().unwrap().0.group_id;
+        let first = vec![
+            StudentInfo { prn: "1".into(), name: "Aarav".into(), roll_number: "101".into() },
+            StudentInfo { prn: "2".into(), name: "Diya".into(), roll_number: "102".into() },
+        ];
+        import_students(&conn, id, &first).unwrap();
+        save_project_group(&conn, gid, None, "G1", "Capstone").unwrap();
+        set_student_group(&conn, gid, "101", "G1").unwrap();
+
+        // The new file repeats 101 with a new name and adds 103; 102 is omitted.
+        let second = vec![
+            StudentInfo { prn: "1".into(), name: "Aarav Sharma".into(), roll_number: "101".into() },
+            StudentInfo { prn: "3".into(), name: "Rohan".into(), roll_number: "103".into() },
+        ];
+        import_students(&conn, id, &second).unwrap();
+        let roster = load_students(&conn, id).unwrap();
+        assert_eq!(roster.len(), 3);
+        assert_eq!(roster[0].roll_number, "101");
+        assert_eq!(roster[0].name, "Aarav Sharma");
+        assert_eq!(roster[1].roll_number, "102");
+        assert_eq!(roster[2].roll_number, "103");
+        assert_eq!(load_student_groups(&conn, gid).unwrap().get("101"), Some(&"G1".to_string()));
+
+        let (info, rows) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.students, 3);
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn add_and_remove_student_syncs_assessment_rows() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch(&conn, "CSDS-A", 1, 1, None, &[]).unwrap();
+        let gid = load(&conn, id).unwrap().unwrap().0.group_id;
+
+        add_student(
+            &conn,
+            gid,
+            &StudentInfo { prn: "231001".into(), name: "Aarav".into(), roll_number: "201".into() },
+        )
+        .unwrap();
+        let (info, rows) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.students, 2);
+        let ri = rows.iter().position(|r| r.0 == "201").unwrap();
+        set_mark(&conn, id, ri, 1, Some(9.0)).unwrap();
+
+        update_student(&conn, gid, "201", "231009", "Aarav Sharma").unwrap();
+        let roster = load_group_students(&conn, gid).unwrap();
+        assert_eq!(roster[0].name, "Aarav Sharma");
+        assert_eq!(roster[0].prn, "231009");
+
+        remove_student(&conn, gid, "201").unwrap();
+        let (info, rows) = load(&conn, id).unwrap().unwrap();
+        assert_eq!(info.students, 1);
+        assert!(rows.iter().all(|r| r.0 != "201"));
+        assert!(load_group_students(&conn, gid).unwrap().is_empty());
     }

@@ -63,11 +63,17 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: b
     let st = ViewStats::from_grid(g);
     let col_label = if g.col == 0 {
         "Roll".to_string()
-    } else {
+    } else if g.is_mark_col(g.col) {
         match g.co_for(g.col - 1) {
             Some(co) => format!("Q{} {co}", g.col),
             None => format!("Q{}", g.col),
         }
+    } else if Some(g.col) == g.section_col() {
+        "Section".to_string()
+    } else if Some(g.col) == g.group_col() {
+        "Group".to_string()
+    } else {
+        format!("Col {}", g.col + 1)
     };
     let row_pos = if g.order.is_empty() { 0 } else { g.row + 1 };
 
@@ -291,7 +297,61 @@ pub(super) fn draw_view_overview(f: &mut Frame, area: Rect, g: &Grid, editing: b
 }
 
 
-pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) {
+/// Inline editor strip for the assessment's name, subject, type, schedule and sections.
+fn draw_details_strip(f: &mut Frame, area: Rect, d: &DetailsEdit) {
+    let labels = ["Name", "Subject", "Type", "Date", "From", "To", "Sections"];
+    let mut line1: Vec<Span> = Vec::new();
+    let mut line2: Vec<Span> = Vec::new();
+    for i in 0..7 {
+        let focused = d.focus == i;
+        let key_style = if focused {
+            Style::new().fg(on(pal().accent_alt)).bg(pal().accent_alt).bold()
+        } else {
+            Style::new().fg(pal().muted)
+        };
+        let val_style = if focused { key_style } else { Style::new().fg(pal().fg) };
+        let mut val = d.fields[i].clone();
+        if focused {
+            val.push('▏');
+        }
+        let target = if i < 3 { &mut line1 } else { &mut line2 };
+        target.push(Span::styled(format!(" {} ", labels[i]), key_style));
+        target.push(Span::styled(val, val_style));
+        target.push(Span::raw(" "));
+    }
+    let third = match &d.error {
+        Some(msg) => Line::styled(msg.clone(), Style::new().fg(pal().fail_fg)),
+        None if d.focus == 1 && !d.subjects.is_empty() => Line::styled(
+            format!(
+                "Subjects: {}  (←/→ to choose)",
+                d.subjects.iter().map(|s| s.label()).collect::<Vec<_>>().join(" · ")
+            ),
+            Style::new().fg(pal().muted),
+        ),
+        None => Line::styled(
+            "Tab/↑↓ field · ←/→ subject · Enter next/save · Esc cancel",
+            Style::new().fg(pal().muted),
+        ),
+    };
+    f.render_widget(
+        Paragraph::new(vec![Line::from(line1), Line::from(line2), third])
+            .style(Style::new().bg(pal().hdr_bg)),
+        area,
+    );
+}
+
+pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool, details: Option<&DetailsEdit>) {
+    let details_h = if details.is_some() { 3 } else { 0 };
+    let area = if details_h > 0 {
+        let [d_area, rest] =
+            Layout::vertical([Constraint::Length(details_h), Constraint::Min(5)]).areas(area);
+        if let Some(d) = details {
+            draw_details_strip(f, d_area, d);
+        }
+        rest
+    } else {
+        area
+    };
     let ov_h = if area.width < 64 { 7 } else { 5 };
     let overview_min_h = if editing { ov_h + 10 } else { ov_h + 8 };
     let (overview_area, table_area) = if area.width >= 44 && area.height >= overview_min_h {
@@ -306,6 +366,29 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
 
     let nq = g.nq;
     let show_roster = !editing && g.has_roster();
+    let sec_col = g.section_col();
+    let group_col = g.group_col();
+    let sec_w = if sec_col.is_some() {
+        g.sections
+            .iter()
+            .map(|s| s.label.chars().count())
+            .max()
+            .unwrap_or(0)
+            .clamp(3, 10) as u16
+    } else {
+        0
+    };
+    let group_w = if group_col.is_some() {
+        g.project_groups
+            .iter()
+            .map(|p| p.number.chars().count())
+            .chain(g.student_groups.values().map(|s| s.chars().count()))
+            .max()
+            .unwrap_or(0)
+            .clamp(5, 8) as u16
+    } else {
+        0
+    };
     let idx_w = (g.cells.len().max(1).to_string().len().max(2)) as u16;
     let prn_w = if show_roster {
         g.students
@@ -365,7 +448,9 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
     // Separator column " │ " = 3, left border "│ " = 2, right border " │" = 2.
     let inner_w = table_area.width.saturating_sub(3);
     let base_roster_w = if show_roster { prn_w + 3 + base_name_w + 3 } else { 0 };
-    let base_fixed_w = 2 + idx_w + 3 + base_roster_w + roll_w + 3 + total_w + 2;
+    let extra_w = (if sec_col.is_some() { sec_w + 3 } else { 0 })
+        + (if group_col.is_some() { group_w + 3 } else { 0 });
+    let base_fixed_w = 2 + idx_w + 3 + base_roster_w + roll_w + 3 + extra_w + total_w + 2;
     let avail = inner_w.saturating_sub(base_fixed_w);
     let n_vis = ((avail / (mark_w + 3)) as usize).clamp(1, nq);
     let name_w = if show_roster && n_vis == nq {
@@ -377,7 +462,7 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
     };
 
     // Keep the selected question column on screen.
-    if g.col >= 1 {
+    if g.is_mark_col(g.col) {
         let sc = g.col - 1;
         if sc < g.col_off {
             g.col_off = sc;
@@ -419,6 +504,13 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
     } else {
         Style::default()
     }));
+    if let Some(sc) = sec_col {
+        header_cells.push(vsep());
+        header_cells.push(right(
+            "Sec".into(),
+            if g.col == sc { selected_hdr_style } else { Style::default() },
+        ));
+    }
     for i in 0..n_vis {
         let q = off + i;
         let mut t = q_hdr_text(g, q);
@@ -428,11 +520,18 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         if i == n_vis - 1 && off + n_vis < nq {
             t = format!("{t} ▶");
         }
-        let q_selected = g.col >= 1 && g.col - 1 == q;
+        let q_selected = g.is_mark_col(g.col) && g.col - 1 == q;
         header_cells.push(vsep());
         header_cells.push(right(
             t,
             if q_selected { selected_hdr_style } else { Style::default() },
+        ));
+    }
+    if let Some(gc) = group_col {
+        header_cells.push(vsep());
+        header_cells.push(right(
+            "Group".into(),
+            if g.col == gc { selected_hdr_style } else { Style::default() },
         ));
     }
     header_cells.push(vsep());
@@ -458,9 +557,17 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         }
         c.push(junc());
         c.push(seg(roll_w));
+        if sec_col.is_some() {
+            c.push(junc());
+            c.push(seg(sec_w));
+        }
         for _ in 0..n_vis {
             c.push(junc());
             c.push(seg(mark_w));
+        }
+        if group_col.is_some() {
+            c.push(junc());
+            c.push(seg(group_w));
         }
         c.push(junc());
         c.push(seg(total_w));
@@ -488,12 +595,12 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         let dup = g.duplicate_of(ri).is_some();
         let style_for = |ci: usize| {
             let selected = di == g.row && ci == g.col;
-            let invalid = (ci == 0 && dup) || (ci >= 1 && g.is_over_max(ri, ci - 1));
+            let invalid = (ci == 0 && dup) || (g.is_mark_col(ci) && g.is_over_max(ri, ci - 1));
             match (selected, invalid) {
                 (true, true) => Style::new().fg(on(pal().fail_fg)).bg(pal().fail_fg).bold(),
                 (true, false) => hl,
                 (false, true) => Style::new().fg(pal().fail_fg).bold(),
-                (false, false) if ci >= 1 && r[ci] == ABSENT => Style::new().fg(pal().absent_fg).bold(),
+                (false, false) if g.is_mark_col(ci) && r[ci] == ABSENT => Style::new().fg(pal().absent_fg).bold(),
                 (false, false) if !editing && r[ci].trim().is_empty() => Style::new().fg(pal().muted),
                 _ => Style::default(),
             }
@@ -529,10 +636,25 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         }
         cells.push(vsep());
         cells.push(Cell::new(cell_text(0)).style(style_for(0)));
+        if let Some(sc) = sec_col {
+            let (txt, st) = match g.section_for_row(ri) {
+                Some(sec) => (
+                    fit_text(if sec.label.trim().is_empty() { "S" } else { sec.label.as_str() }, sec_w as usize),
+                    Style::new().fg(pal().accent_alt).bold(),
+                ),
+                None => ("·".into(), Style::new().fg(pal().muted)),
+            };
+            cells.push(vsep());
+            cells.push(Cell::new(txt).style(if di == g.row && g.col == sc { hl } else { st }));
+        }
         for i in 0..n_vis {
             let ci = 1 + off + i;
             cells.push(vsep());
             cells.push(right(cell_text(ci), style_for(ci)));
+        }
+        if let Some(gc) = group_col {
+            cells.push(vsep());
+            cells.push(right(cell_text(gc), style_for(gc)));
         }
         cells.push(vsep());
         if g.is_absent(ri) {
@@ -571,9 +693,17 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
     }
     widths.push(Constraint::Length(3));
     widths.push(Constraint::Length(roll_w));
+    if sec_col.is_some() {
+        widths.push(Constraint::Length(3));
+        widths.push(Constraint::Length(sec_w));
+    }
     for _ in 0..n_vis {
         widths.push(Constraint::Length(3));
         widths.push(Constraint::Length(mark_w));
+    }
+    if group_col.is_some() {
+        widths.push(Constraint::Length(3));
+        widths.push(Constraint::Length(group_w));
     }
     widths.push(Constraint::Length(3));
     widths.push(Constraint::Length(total_w));
@@ -608,6 +738,61 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         Span::styled(title_batch, Style::new().fg(pal().fg).bold()),
         Span::styled(format!("  {}×{}Q", g.cells.len(), g.nq), Style::new().fg(pal().muted)),
     ];
+    let subject_label = db::subject_label(&g.subject, &g.subject_code);
+    if !subject_label.is_empty() {
+        title_spans.push(Span::styled(format!("  {subject_label}"), Style::new().fg(pal().accent)));
+    }
+    title_spans.push(Span::styled(
+        format!("  [{}]", g.exam_type.label()),
+        Style::new().fg(pal().accent_alt).bold(),
+    ));
+    let phys = g.order.get(g.row).copied().unwrap_or(g.row);
+    if let Some(sec) = g.section_for_row(phys) {
+        title_spans.push(Span::styled(
+            format!(
+                "  {} {}–{}",
+                if sec.label.trim().is_empty() { "Section" } else { sec.label.as_str() },
+                sec.start_roll,
+                sec.end_roll
+            ),
+            Style::new().fg(pal().accent_alt),
+        ));
+    }
+    if let Some(no) = g.group_for_row(phys) {
+        let label = match g.project_title_for_row(phys) {
+            Some(t) => format!("  Group {no} · {t}"),
+            None => format!("  Group {no}"),
+        };
+        title_spans.push(Span::styled(label, Style::new().fg(pal().accent_alt).bold()));
+    }
+    if !g.exam_date.is_empty() || !g.exam_from.is_empty() || !g.exam_to.is_empty() {
+        let time = match (g.exam_from.is_empty(), g.exam_to.is_empty()) {
+            (false, false) => format!(" {}–{}", g.exam_from, g.exam_to),
+            (false, true) => format!(" from {}", g.exam_from),
+            (true, false) => format!(" until {}", g.exam_to),
+            (true, true) => String::new(),
+        };
+        let date = if g.exam_date.is_empty() { String::new() } else { format!(" {}", g.exam_date) };
+        title_spans.push(Span::styled(
+            format!("  {}{date}{time}", icon("🗓", "@")),
+            Style::new().fg(pal().accent_alt),
+        ));
+    }
+    if !g.section_ids.is_empty() {
+        let labels = g
+            .sections
+            .iter()
+            .filter(|s| g.section_ids.contains(&s.id))
+            .map(|s| s.label.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !labels.is_empty() {
+            title_spans.push(Span::styled(
+                format!("  Sections: {labels}"),
+                Style::new().fg(pal().accent_alt),
+            ));
+        }
+    }
     if let Some(w) = g.weight_marks {
         title_spans.push(Span::styled(format!("  scale→{}", db::fmt(w)), Style::new().fg(pal().accent_alt)));
     }
@@ -653,9 +838,17 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         }
         s.push_str("─┬─");
         s.push_str(&"─".repeat(roll_w as usize));
+        if sec_col.is_some() {
+            s.push_str("─┬─");
+            s.push_str(&"─".repeat(sec_w as usize));
+        }
         for _ in 0..n_vis {
             s.push_str("─┬─");
             s.push_str(&"─".repeat(mark_w as usize));
+        }
+        if group_col.is_some() {
+            s.push_str("─┬─");
+            s.push_str(&"─".repeat(group_w as usize));
         }
         s.push_str("─┬─");
         s.push_str(&"─".repeat(total_w as usize));
@@ -695,10 +888,19 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
     x += 3;
     col_spans.push((x, x + roll_w, 0));
     x += roll_w;
+    if let Some(sc) = sec_col {
+        x += 3;
+        col_spans.push((x, x + sec_w, sc));
+        x += sec_w;
+    }
     for i in 0..n_vis {
         x += 3;
         col_spans.push((x, x + mark_w, 1 + off + i));
         x += mark_w;
+    }
+    if let Some(gc) = group_col {
+        x += 3;
+        col_spans.push((x, x + group_w, gc));
     }
     g.hit = super::GridHit {
         rows: Rect::new(
@@ -726,11 +928,19 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool) 
         }
         avg_cells.push(vsep());
         avg_cells.push(Cell::from("Average").style(Style::new().fg(pal().accent_alt).bold()));
+        if sec_col.is_some() {
+            avg_cells.push(vsep());
+            avg_cells.push(Cell::from(""));
+        }
         for i in 0..n_vis {
             let v = g.question_avg(off + i);
             let style = if v.is_some() { Style::new().fg(pal().accent_alt).bold() } else { Style::new().fg(pal().muted) };
             avg_cells.push(vsep());
             avg_cells.push(right(fmt_avg(v), style));
+        }
+        if group_col.is_some() {
+            avg_cells.push(vsep());
+            avg_cells.push(Cell::from(""));
         }
         let tot_v = g.total_avg();
         let tot_style = if tot_v.is_some() { Style::new().fg(pal().accent).bold() } else { Style::new().fg(pal().muted) };

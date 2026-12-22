@@ -361,3 +361,134 @@
         assert!(content.contains("Per-assessment averages"));
         assert!(content.contains("Score distribution"));
     }
+
+    #[test]
+    fn draw_view_shows_section_and_project_group_columns() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "CSDS-A", 1, 3, None, &[]).unwrap();
+        for (i, roll) in ["21BCE001", "21BCE002", "21BCE003"].iter().enumerate() {
+            db::set_roll(&conn, id, i, roll).unwrap();
+        }
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        db::save_section(&conn, gid, None, "S1", "21BCE001", "21BCE002").unwrap();
+        db::save_section(&conn, gid, None, "S2", "21BCE003", "21BCE003").unwrap();
+        db::save_project_group(&conn, gid, None, "G1", "Capstone Project").unwrap();
+        db::set_student_group(&conn, gid, "21BCE002", "G1").unwrap();
+
+        let mut app = App::new(conn);
+        app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+        app.grid.as_mut().unwrap().row = 1;
+
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Sec"));
+        assert!(content.contains("Group"));
+        assert!(content.contains("S1"));
+        assert!(content.contains("S2"));
+        assert!(content.contains("G1"));
+
+        // The batch hub's manager modals render too.
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Batch);
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Sections"));
+        assert!(content.contains("21BCE001"));
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE));
+        let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Project Groups"));
+        assert!(content.contains("Capstone Project"));
+    }
+
+    #[test]
+    fn draw_exam_details_strip_records_schedule_and_sections() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "CSDS-A", 1, 2, None, &[]).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        let s1 = db::save_section(&conn, gid, None, "S1", "101", "110").unwrap();
+        db::set_exam_details(&conn, id, "2026-12-22", "10:00", "12:00", &[s1]).unwrap();
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        let mut term = Terminal::new(TestBackend::new(110, 32)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        for label in ["Name", "Subject", "Type", "Date", "From", "To", "Sections"] {
+            assert!(content.contains(label), "missing {label}: {content}");
+        }
+        assert!(content.contains("2026-12-22"));
+        assert!(content.contains("10:00"));
+        assert!(content.contains("S1"));
+        assert!(content.contains("Enter next/save"));
+    }
+
+    #[test]
+    fn draw_batch_hub_shows_subject_and_exam_type() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "CSDS-A", 1, 2, None, &[]).unwrap();
+        db::set_exam_meta(&conn, id, "DBMS", db::ExamType::Practical).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        let quiz = db::create_assessment(&conn, gid, "Quiz", 1, None, None, &[], None).unwrap();
+        db::set_exam_meta(&conn, quiz, "Maths", db::ExamType::Theory).unwrap();
+        let mut app = App::new(conn);
+        app.open_batch(gid);
+        let mut term = Terminal::new(TestBackend::new(110, 24)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("DBMS"));
+        assert!(content.contains("Maths"));
+        assert!(content.contains("1 assessment(s)"));
+        assert!(content.contains("[P]"));
+    }
+
+    #[test]
+    fn draw_consolidated_separates_theory_and_practical() {
+        let conn = db::open_in_memory().unwrap();
+        let mse = db::create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 1, 2, None, &[Some(10.0)]).unwrap();
+        let gid = db::load(&conn, mse).unwrap().unwrap().0.group_id;
+        let prac = db::create_assessment(&conn, gid, "Practicals", 1, None, None, &[Some(10.0)], None).unwrap();
+        db::set_exam_meta(&conn, prac, "DS", db::ExamType::Practical).unwrap();
+        db::set_mark(&conn, mse, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, prac, 0, 1, Some(6.0)).unwrap();
+        db::set_roll(&conn, mse, 1, "102").unwrap();
+        db::set_absent(&conn, mse, 1, true).unwrap();
+        db::set_absent(&conn, prac, 1, true).unwrap();
+
+        let mut app = App::new(conn);
+        app.open_consolidated(gid);
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Theory (/10)"), "{content}");
+        assert!(content.contains("Prac (/10)"));
+        assert!(content.contains("Combined Assessment Totals"));
+    }
+
+    #[test]
+    fn draw_subject_manager_lists_names_and_codes() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "CSDS-A", 1, 2, None, &[]).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        db::save_subject(&conn, gid, None, "Data Structures", "DS201").unwrap();
+        let mut app = App::new(conn);
+        app.open_batch(gid);
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Subjects"));
+        assert!(content.contains("DS201"));
+        assert!(content.contains("Data Structures"));
+    }

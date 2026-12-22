@@ -95,17 +95,22 @@ impl App {
         match db::load_group(&self.conn, group_id) {
             Ok(Some((group, assessments))) => {
                 let roster_count = db::load_group_students(&self.conn, group_id).map(|v| v.len()).unwrap_or(0);
-                let prev_sel = self.batch_hub.as_ref().and_then(|h| h.table_state.selected()).unwrap_or(0);
-                let sel = if assessments.is_empty() {
-                    None
+                let section_count = db::load_sections(&self.conn, group_id).map(|v| v.len()).unwrap_or(0);
+                let project_group_count = db::load_project_groups(&self.conn, group_id).map(|v| v.len()).unwrap_or(0);
+                let prev_sel = self.batch_hub.as_ref().map(|h| h.selected).unwrap_or(0);
+                let selected = if assessments.is_empty() {
+                    0
                 } else {
-                    Some(prev_sel.min(assessments.len() - 1))
+                    prev_sel.min(assessments.len() - 1)
                 };
                 self.batch_hub = Some(BatchHubState {
                     group,
                     assessments,
                     roster_count,
-                    table_state: TableState::default().with_selected(sel),
+                    section_count,
+                    project_group_count,
+                    selected,
+                    table_state: TableState::default(),
                 });
                 self.screen = Screen::Batch;
             }
@@ -120,7 +125,8 @@ impl App {
             return;
         };
         let n = hub.assessments.len();
-        let sel = hub.table_state.selected().unwrap_or(0);
+        let sel = if n == 0 { 0 } else { hub.selected.min(n - 1) };
+        hub.selected = sel;
         let group_id = hub.group.id;
         let selected_exam = hub.assessments.get(sel).cloned();
         let default_students = hub.group.students.max(1);
@@ -130,12 +136,12 @@ impl App {
                 self.batch_hub = None;
                 self.open_list();
             }
-            KeyCode::Up | KeyCode::Char('k') if n > 0 => hub.table_state.select(Some(sel.saturating_sub(1))),
-            KeyCode::Down | KeyCode::Char('j') if n > 0 => hub.table_state.select(Some((sel + 1).min(n - 1))),
-            KeyCode::Char('g') if n > 0 => hub.table_state.select(Some(0)),
-            KeyCode::Char('G') if n > 0 => hub.table_state.select(Some(n - 1)),
-            KeyCode::PageUp if n > 0 => hub.table_state.select(Some(sel.saturating_sub(10))),
-            KeyCode::PageDown if n > 0 => hub.table_state.select(Some((sel + 10).min(n - 1))),
+            KeyCode::Up | KeyCode::Char('k') if n > 0 => hub.move_selection(-1),
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => hub.move_selection(1),
+            KeyCode::Char('g') if n > 0 => hub.select_first(),
+            KeyCode::Char('G') if n > 0 => hub.select_last(),
+            KeyCode::PageUp if n > 0 => hub.move_selection(-10),
+            KeyCode::PageDown if n > 0 => hub.move_selection(10),
             KeyCode::Enter => {
                 if let Some(a) = selected_exam {
                     self.view_sort = None;
@@ -147,31 +153,29 @@ impl App {
                     group_id,
                     default_students,
                     has_roster,
-                    fields: [String::new(), "5".into(), String::new(), String::new(), String::new()],
+                    fields: [
+                        String::new(),
+                        String::new(),
+                        "Theory".into(),
+                        "5".into(),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    ],
                     focus: 0,
                     error: None,
                 });
             }
-            KeyCode::Char('m' | 'M') => {
-                if let Some(a) = selected_exam {
-                    self.open_max_modal_for(&a);
-                }
-            }
             KeyCode::Char('c' | 'C') => self.open_consolidated(group_id),
             KeyCode::Char('a' | 'A') => self.open_batch_attainment(group_id, Screen::Batch),
-            KeyCode::Char('w' | 'W') => {
-                if let Some(a) = selected_exam {
-                    let initial = a.weight_marks.map(db::fmt).unwrap_or_default();
-                    self.modal = Some(Modal::WeightInput(a.id, initial, None));
-                }
-            }
-            KeyCode::Char('e' | 'E' | 'r' | 'R') => {
-                if let Some(a) = selected_exam {
-                    self.modal = Some(Modal::RenameAssessment(a.id, a.exam_name.clone(), None));
-                }
-            }
-            KeyCode::Char('i' | 'I') => {
-                self.modal = Some(Modal::ImportGroupInput(group_id, String::new(), None));
+            KeyCode::Char('u' | 'U') => {
+                let name = self
+                    .batch_hub
+                    .as_ref()
+                    .map(|h| h.group.name.clone())
+                    .unwrap_or_default();
+                self.open_manage_menu(group_id, name);
             }
             KeyCode::Char('x' | 'X') => {
                 let mut items = Vec::new();
@@ -239,7 +243,11 @@ impl App {
 
     // ---- consolidated batch sheet ----
     pub(crate) fn open_consolidated(&mut self, group_id: i64) {
-        match ConsolidatedState::build(&self.conn, group_id) {
+        self.open_consolidated_filtered(group_id, None);
+    }
+
+    pub(super) fn open_consolidated_filtered(&mut self, group_id: i64, subject_filter: Option<i64>) {
+        match ConsolidatedState::build_filtered(&self.conn, group_id, subject_filter) {
             Ok(Some(cs)) => {
                 self.consolidated = Some(cs);
                 self.screen = Screen::Consolidated;
@@ -300,6 +308,22 @@ impl App {
                 let initial = cs.group.pass_marks.map(db::fmt).unwrap_or_default();
                 self.modal = Some(Modal::PassInput(initial, None));
             }
+            KeyCode::Char('f' | 'F') => {
+                let gid = cs.group.id;
+                let cur = cs.subject_filter;
+                let subjects = db::load_subjects(&self.conn, gid).unwrap_or_default();
+                if subjects.is_empty() {
+                    self.status = Some((
+                        "No subjects defined for this batch (press u in the Batch Hub).".into(),
+                        false,
+                    ));
+                } else {
+                    let mut options: Vec<Option<i64>> = vec![None];
+                    options.extend(subjects.iter().map(|s| Some(s.id)));
+                    let pos = options.iter().position(|o| *o == cur).unwrap_or(0);
+                    self.open_consolidated_filtered(gid, options[(pos + 1) % options.len()]);
+                }
+            }
             KeyCode::Char('a' | 'A') => self.open_batch_attainment(gid, Screen::Consolidated),
             KeyCode::Char('v' | 'V') => self.open_stats(StatsSource::Consolidated),
             KeyCode::Char('x' | 'X') => {
@@ -342,10 +366,8 @@ impl App {
 
     // ---- batch view ----
     pub(crate) fn open_view(&mut self, id: i64) {
-        match db::load(&self.conn, id) {
-            Ok(Some((info, rows))) => {
-                let roster = db::load_students(&self.conn, id).unwrap_or_default();
-                let mut g = Grid::from_rows(&info, &rows, roster);
+        match Grid::load(&self.conn, id) {
+            Ok(Some(mut g)) => {
                 if self.view_sort.is_some() {
                     g.apply_sort(self.view_sort);
                 }
@@ -419,23 +441,6 @@ impl App {
         let next = SortOrder::cycle(g.sort, field);
         g.apply_sort(next);
         self.view_sort = next;
-    }
-
-    pub(super) fn open_pass_modal(&mut self) {
-        let initial = if self.screen == Screen::Consolidated {
-            self.consolidated
-                .as_ref()
-                .and_then(|c| c.group.pass_marks)
-                .map(db::fmt)
-                .unwrap_or_default()
-        } else {
-            self.grid
-                .as_ref()
-                .and_then(|g| g.pass_marks)
-                .map(db::fmt)
-                .unwrap_or_default()
-        };
-        self.modal = Some(Modal::PassInput(initial, None));
     }
 
     pub(super) fn key_pass_modal(&mut self, key: KeyEvent, mut buf: String, _err: Option<String>) {
@@ -543,17 +548,18 @@ impl App {
             KeyCode::PageDown => g.row = (g.row + g.page).min(g.order.len().saturating_sub(1)),
             KeyCode::Home => g.col = 0,
             KeyCode::End => g.col = g.ncols() - 1,
+            KeyCode::Char(',') => {
+                g.jump_section(-1);
+            }
+            KeyCode::Char('.') => {
+                g.jump_section(1);
+            }
             KeyCode::Char('r' | 'R') => self.toggle_view_sort(SortField::Roll),
             KeyCode::Char('t' | 'T') => self.toggle_view_sort(SortField::Total),
-            KeyCode::Char('p' | 'P') => self.open_pass_modal(),
-            KeyCode::Char('m' | 'M') => self.open_max_modal(),
-            KeyCode::Char('c' | 'C') => self.open_co_modal(),
-            KeyCode::Char('w' | 'W') => {
-                if let Some(id) = g.id {
-                    let initial = g.weight_marks.map(db::fmt).unwrap_or_default();
-                    self.modal = Some(Modal::WeightInput(id, initial, None));
-                }
-            }
+            KeyCode::Char('p' | 'P') => self.open_exam_settings(2),
+            KeyCode::Char('m' | 'M') => self.open_exam_settings(0),
+            KeyCode::Char('c' | 'C') => self.open_exam_settings(3),
+            KeyCode::Char('w' | 'W') => self.open_exam_settings(1),
             KeyCode::Char('a' | 'A') => {
                 self.attain_sel = 0;
                 self.attain_mode = AttainMode::Assessment;
@@ -569,11 +575,12 @@ impl App {
                 let id = g.id;
                 self.open_query(id, Screen::View);
             }
-            KeyCode::Enter | KeyCode::Char('s' | 'S') => self.open_student_from_view(),
-            KeyCode::Char('e') => {
+            KeyCode::Enter => {
                 g.apply_sort(None);
                 self.screen = Screen::Entry;
             }
+            KeyCode::Char('s' | 'S') => self.open_student_from_view(),
+            KeyCode::Char('e') => self.open_details_inline(),
             KeyCode::Char('x' | 'X') => {
                 if let Some(id) = g.id {
                     let order = g.sort.map(|_| g.order.clone());
