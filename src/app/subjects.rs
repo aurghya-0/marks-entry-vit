@@ -52,7 +52,10 @@ impl App {
             KeyCode::Char('d') if n > 0 => {
                 let s = &subjects[sel];
                 self.modal = Some(Modal::Confirm(
-                    format!("Delete subject {}? Its assessments keep their marks but lose the subject.", s.label()),
+                    format!(
+                        "Delete subject {}? It is shared by every batch of this semester profile; assessments keep their marks but lose the subject.",
+                        s.label()
+                    ),
                     Action::DeleteSubject { group_id, batch_name, id: s.id },
                 ));
             }

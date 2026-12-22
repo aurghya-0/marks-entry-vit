@@ -272,7 +272,7 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
             absent_n += 1;
         } else if r.has_any {
             graded_scores.push(r.grand_total);
-            if cs.is_below_pass(ri) {
+            if cs.row_passed(ri) == Some(false) {
                 fail_n += 1;
             }
         }
@@ -576,22 +576,22 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
                 cells.push(vsep());
                 cells.push(right(txt, st));
             }
-            let (st_txt, st_style) = if r.all_absent {
-                ("Absent", Style::new().fg(pal().absent_fg).bold())
-            } else if cs.is_below_pass(ri) {
-                ("Below", Style::new().fg(pal().fail_fg).bold())
-            } else if cs.group.pass_marks.is_some() && r.has_any {
-                ("Pass", Style::new().fg(pal().pass_fg))
-            } else if r.has_any {
-                ("Marked", Style::new().fg(pal().fg))
-            } else {
-                ("Pending", Style::new().fg(pal().muted))
+            let (st_txt, st_style) = {
+                let status = cs.row_status(ri);
+                let style = match status {
+                    "Absent" => Style::new().fg(pal().absent_fg).bold(),
+                    "Below Pass" => Style::new().fg(pal().fail_fg).bold(),
+                    "Pass" => Style::new().fg(pal().pass_fg),
+                    "Marked" => Style::new().fg(pal().fg),
+                    _ => Style::new().fg(pal().muted),
+                };
+                (status, style)
             };
             let (tot_txt, tot_st) = if r.all_absent {
                 ("A".into(), Style::new().fg(pal().absent_fg).bold())
             } else if !r.has_any {
                 ("—".into(), Style::new().fg(pal().muted))
-            } else if cs.is_below_pass(ri) {
+            } else if cs.row_passed(ri) == Some(false) {
                 (db::fmt((r.grand_total * 100.0).round() / 100.0), Style::new().fg(pal().fail_fg).bold())
             } else {
                 (db::fmt((r.grand_total * 100.0).round() / 100.0), Style::new().fg(pal().pass_fg).bold())

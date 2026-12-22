@@ -61,12 +61,22 @@ impl App {
                             ExportItem {
                                 label: "Marks — CSV",
                                 desc: ".csv",
-                                action: ExportAction::GroupMarks { group_id: gid, typst: false },
+                                action: ExportAction::GroupMarks { group_id: gid, format: ExportFormat::Csv },
                             },
                             ExportItem {
                                 label: "Marks — Typst",
                                 desc: ".typ (+ .pdf)",
-                                action: ExportAction::GroupMarks { group_id: gid, typst: true },
+                                action: ExportAction::GroupMarks { group_id: gid, format: ExportFormat::Typst },
+                            },
+                            ExportItem {
+                                label: "Marks — JSON",
+                                desc: ".json",
+                                action: ExportAction::GroupMarks { group_id: gid, format: ExportFormat::Json },
+                            },
+                            ExportItem {
+                                label: "Marks — Excel",
+                                desc: ".xlsx",
+                                action: ExportAction::GroupMarks { group_id: gid, format: ExportFormat::Xlsx },
                             },
                             ExportItem {
                                 label: "VIT Form FF: 876",
@@ -169,6 +179,14 @@ impl App {
             }
             KeyCode::Char('c' | 'C') => self.open_consolidated(group_id),
             KeyCode::Char('a' | 'A') => self.open_batch_attainment(group_id, Screen::Batch),
+            KeyCode::Char('r' | 'R') => {
+                let name = self
+                    .batch_hub
+                    .as_ref()
+                    .map(|h| h.group.name.clone())
+                    .unwrap_or_default();
+                self.open_section_results(group_id, name);
+            }
             KeyCode::Char('u' | 'U') => {
                 let name = self
                     .batch_hub
@@ -183,34 +201,69 @@ impl App {
                     items.push(ExportItem {
                         label: "Selected Assessment — CSV",
                         desc: ".csv",
-                        action: ExportAction::Assessment { id: a.id, order: None, typst: false },
+                        action: ExportAction::Assessment { id: a.id, order: None, format: ExportFormat::Csv },
                     });
                     items.push(ExportItem {
                         label: "Selected Assessment — Typst",
                         desc: ".typ (+ .pdf)",
-                        action: ExportAction::Assessment { id: a.id, order: None, typst: true },
+                        action: ExportAction::Assessment { id: a.id, order: None, format: ExportFormat::Typst },
+                    });
+                    items.push(ExportItem {
+                        label: "Selected Assessment — JSON",
+                        desc: ".json",
+                        action: ExportAction::Assessment { id: a.id, order: None, format: ExportFormat::Json },
+                    });
+                    items.push(ExportItem {
+                        label: "Selected Assessment — Excel",
+                        desc: ".xlsx",
+                        action: ExportAction::Assessment { id: a.id, order: None, format: ExportFormat::Xlsx },
+                    });
+                    items.push(ExportItem {
+                        label: "All Student Marksheets",
+                        desc: "one Typst doc (+ .pdf)",
+                        action: ExportAction::AllMarksheets { id: a.id },
                     });
                 }
                 items.extend([
                     ExportItem {
                         label: "Consolidated Marks — CSV",
                         desc: ".csv",
-                        action: ExportAction::Consolidated { group_id, typst: false },
+                        action: ExportAction::Consolidated { group_id, format: ExportFormat::Csv },
                     },
                     ExportItem {
                         label: "Consolidated Marks — Typst",
                         desc: ".typ (+ .pdf)",
-                        action: ExportAction::Consolidated { group_id, typst: true },
+                        action: ExportAction::Consolidated { group_id, format: ExportFormat::Typst },
+                    },
+                    ExportItem {
+                        label: "Consolidated Marks — JSON",
+                        desc: ".json",
+                        action: ExportAction::Consolidated { group_id, format: ExportFormat::Json },
+                    },
+                    ExportItem {
+                        label: "Consolidated Marks — Excel",
+                        desc: ".xlsx",
+                        action: ExportAction::Consolidated { group_id, format: ExportFormat::Xlsx },
                     },
                     ExportItem {
                         label: "Combined CO Attainment — CSV",
                         desc: ".csv",
-                        action: ExportAction::CombinedCo { group_id, typst: false },
+                        action: ExportAction::CombinedCo { group_id, format: ExportFormat::Csv },
                     },
                     ExportItem {
                         label: "Combined CO Attainment — Typst",
                         desc: ".typ (+ .pdf)",
-                        action: ExportAction::CombinedCo { group_id, typst: true },
+                        action: ExportAction::CombinedCo { group_id, format: ExportFormat::Typst },
+                    },
+                    ExportItem {
+                        label: "Section Results — CSV",
+                        desc: "avg, pass rate, CO attainment",
+                        action: ExportAction::SectionResults { group_id, format: ExportFormat::Csv },
+                    },
+                    ExportItem {
+                        label: "Section Results — JSON",
+                        desc: ".json",
+                        action: ExportAction::SectionResults { group_id, format: ExportFormat::Json },
                     },
                     ExportItem {
                         label: "VIT Form FF: 876",
@@ -326,6 +379,12 @@ impl App {
             }
             KeyCode::Char('a' | 'A') => self.open_batch_attainment(gid, Screen::Consolidated),
             KeyCode::Char('v' | 'V') => self.open_stats(StatsSource::Consolidated),
+            KeyCode::Char('e' | 'E') => {
+                let name = cs.group.name.clone();
+                if let Ok(pid) = db::profile_id_for_group(&self.conn, gid) {
+                    self.open_profile_editor(gid, name, Some(pid));
+                }
+            }
             KeyCode::Char('x' | 'X') => {
                 let bname = cs.group.name.clone();
                 self.modal = Some(Modal::ExportMenu {
@@ -334,22 +393,37 @@ impl App {
                         ExportItem {
                             label: "Consolidated Marks — CSV",
                             desc: ".csv",
-                            action: ExportAction::Consolidated { group_id: gid, typst: false },
+                            action: ExportAction::Consolidated { group_id: gid, format: ExportFormat::Csv },
                         },
                         ExportItem {
                             label: "Consolidated Marks — Typst",
                             desc: ".typ (+ .pdf)",
-                            action: ExportAction::Consolidated { group_id: gid, typst: true },
+                            action: ExportAction::Consolidated { group_id: gid, format: ExportFormat::Typst },
+                        },
+                        ExportItem {
+                            label: "Consolidated Marks — JSON",
+                            desc: ".json",
+                            action: ExportAction::Consolidated { group_id: gid, format: ExportFormat::Json },
+                        },
+                        ExportItem {
+                            label: "Consolidated Marks — Excel",
+                            desc: ".xlsx",
+                            action: ExportAction::Consolidated { group_id: gid, format: ExportFormat::Xlsx },
                         },
                         ExportItem {
                             label: "Combined CO Attainment — CSV",
                             desc: ".csv",
-                            action: ExportAction::CombinedCo { group_id: gid, typst: false },
+                            action: ExportAction::CombinedCo { group_id: gid, format: ExportFormat::Csv },
                         },
                         ExportItem {
                             label: "Combined CO Attainment — Typst",
                             desc: ".typ (+ .pdf)",
-                            action: ExportAction::CombinedCo { group_id: gid, typst: true },
+                            action: ExportAction::CombinedCo { group_id: gid, format: ExportFormat::Typst },
+                        },
+                        ExportItem {
+                            label: "Section Results — JSON",
+                            desc: "per section & project group",
+                            action: ExportAction::SectionResults { group_id: gid, format: ExportFormat::Json },
                         },
                         ExportItem {
                             label: "VIT Form FF: 876",
@@ -588,12 +662,27 @@ impl App {
                         ExportItem {
                             label: "Assessment Marks — CSV",
                             desc: ".csv",
-                            action: ExportAction::Assessment { id, order: order.clone(), typst: false },
+                            action: ExportAction::Assessment { id, order: order.clone(), format: ExportFormat::Csv },
                         },
                         ExportItem {
                             label: "Assessment Marks — Typst",
                             desc: ".typ (+ .pdf)",
-                            action: ExportAction::Assessment { id, order, typst: true },
+                            action: ExportAction::Assessment { id, order: order.clone(), format: ExportFormat::Typst },
+                        },
+                        ExportItem {
+                            label: "Assessment Marks — JSON",
+                            desc: ".json",
+                            action: ExportAction::Assessment { id, order: order.clone(), format: ExportFormat::Json },
+                        },
+                        ExportItem {
+                            label: "Assessment Marks — Excel",
+                            desc: ".xlsx",
+                            action: ExportAction::Assessment { id, order, format: ExportFormat::Xlsx },
+                        },
+                        ExportItem {
+                            label: "All Student Marksheets",
+                            desc: "one Typst doc (+ .pdf)",
+                            action: ExportAction::AllMarksheets { id },
                         },
                     ];
                     if let Some(gid) = g.group_id {
@@ -608,6 +697,76 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    // ---- section / project group results ----
+
+    pub(super) fn open_section_results(&mut self, group_id: i64, batch_name: String) {
+        match compute_section_results(&self.conn, group_id) {
+            Ok(rows) => {
+                self.modal = Some(Modal::SectionResults { group_id, batch_name, rows, sel: 0 })
+            }
+            Err(e) => self.err(format!("Could not compute section results: {e}")),
+        }
+    }
+
+    pub(super) fn key_section_results(
+        &mut self,
+        key: KeyEvent,
+        group_id: i64,
+        batch_name: String,
+        rows: Vec<SectionResultRow>,
+        sel: usize,
+    ) {
+        let n = rows.len();
+        let sel = if n == 0 { 0 } else { sel.min(n - 1) };
+        let reopen = |this: &mut Self, sel: usize| {
+            this.modal = Some(Modal::SectionResults {
+                group_id,
+                batch_name: batch_name.clone(),
+                rows: rows.clone(),
+                sel,
+            });
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {}
+            KeyCode::Up | KeyCode::Char('k') if n > 0 => reopen(self, sel.saturating_sub(1)),
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => reopen(self, (sel + 1).min(n - 1)),
+            KeyCode::Char('x' | 'X') => {
+                self.modal = Some(Modal::ExportMenu {
+                    title: " Export Section Results ".into(),
+                    items: vec![
+                        ExportItem {
+                            label: "Section Results — CSV",
+                            desc: ".csv",
+                            action: ExportAction::SectionResults { group_id, format: ExportFormat::Csv },
+                        },
+                        ExportItem {
+                            label: "Section Results — JSON",
+                            desc: ".json",
+                            action: ExportAction::SectionResults { group_id, format: ExportFormat::Json },
+                        },
+                        ExportItem {
+                            label: "Section Results — Excel",
+                            desc: ".xlsx",
+                            action: ExportAction::SectionResults { group_id, format: ExportFormat::Xlsx },
+                        },
+                        ExportItem {
+                            label: "Section Results — Typst",
+                            desc: ".typ (+ .pdf)",
+                            action: ExportAction::SectionResults { group_id, format: ExportFormat::Typst },
+                        },
+                    ],
+                    sel: 0,
+                });
+            }
+            KeyCode::Char('e' | 'E') => {
+                if let Ok(pid) = db::profile_id_for_group(&self.conn, group_id) {
+                    self.open_profile_editor(group_id, batch_name, Some(pid));
+                }
+            }
+            _ => reopen(self, sel),
         }
     }
 }

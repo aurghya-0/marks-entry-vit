@@ -63,12 +63,22 @@ impl App {
                         ExportItem {
                             label: "CO Attainment — CSV",
                             desc: ".csv",
-                            action: ExportAction::CurrentCo { typst: false },
+                            action: ExportAction::CurrentCo { format: ExportFormat::Csv },
                         },
                         ExportItem {
                             label: "CO Attainment — Typst",
                             desc: ".typ (+ .pdf)",
-                            action: ExportAction::CurrentCo { typst: true },
+                            action: ExportAction::CurrentCo { format: ExportFormat::Typst },
+                        },
+                        ExportItem {
+                            label: "CO Attainment — JSON",
+                            desc: ".json",
+                            action: ExportAction::CurrentCo { format: ExportFormat::Json },
+                        },
+                        ExportItem {
+                            label: "CO Attainment — Excel",
+                            desc: ".xlsx",
+                            action: ExportAction::CurrentCo { format: ExportFormat::Xlsx },
                         },
                     ],
                     sel: 0,

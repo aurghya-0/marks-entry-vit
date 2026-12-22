@@ -58,6 +58,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("Enter", "open"),
             ("n", "+ exam"),
             ("c", "consolidated"),
+            ("r", "results"),
             ("a", "COs"),
             ("u", "manage"),
             ("x", "export"),
@@ -84,6 +85,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("r/t", "sort"),
             ("f", "subject"),
             ("p", "pass"),
+            ("e", "profile/grades"),
             ("a", "COs"),
             ("v", "stats"),
             ("x", "export"),
@@ -449,6 +451,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     ("Subjects", "name + code"),
                     ("Project groups", "group number + project title"),
                     ("Students", "add / remove / edit the roster"),
+                    ("Semester profile", "shared settings, grades & subject catalog"),
                 ]
                 .iter()
                 .enumerate()
@@ -466,7 +469,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     entries,
                     *sel,
                     "",
-                    "Enter/1-5 open   ↑↓ select   Esc close",
+                    "Enter/1-6 open   ↑↓ select   Esc close",
                 );
             }
             Modal::CommandPalette { input, sel, commands, filtered } => {
@@ -786,6 +789,152 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     Style::new().fg(pal().muted),
                 ));
                 f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+            }
+            Modal::Ff876Preview { batch_name, meta, .. } => {
+                let ids = match (meta.show_roll, meta.show_prn) {
+                    (true, true) => "Roll number + PRN",
+                    (true, false) => "Roll number only",
+                    (false, true) => "PRN only",
+                    (false, false) => "Neither (names only)",
+                };
+                let lines = vec![
+                    Line::styled("Check the form details before generating.", Style::new().fg(pal().muted)),
+                    Line::raw(""),
+                    Line::from(vec![Span::styled("Department: ", Style::new().bold()), Span::raw(meta.department.as_str())]),
+                    Line::from(vec![Span::styled("Course Name: ", Style::new().bold()), Span::raw(meta.course_name.as_str())]),
+                    Line::from(vec![Span::styled("Course Code: ", Style::new().bold()), Span::raw(meta.course_code.as_str())]),
+                    Line::from(vec![Span::styled("Year / Div / Branch: ", Style::new().bold()), Span::raw(meta.year_div_branch.as_str())]),
+                    Line::from(vec![Span::styled("Faculty: ", Style::new().bold()), Span::raw(meta.faculty_name.as_str())]),
+                    Line::from(vec![Span::styled("Viewing slot: ", Style::new().bold()), Span::raw(meta.viewing_slot.as_str())]),
+                    Line::from(vec![Span::styled("Student identifiers: ", Style::new().bold()), Span::raw(ids)]),
+                    Line::raw(""),
+                    Line::styled(
+                        "Metadata is remembered per subject, shared by every batch using it.",
+                        Style::new().fg(pal().muted),
+                    ),
+                    Line::styled(
+                        "Enter generate   e edit details   r/p toggle identifiers   Esc cancel",
+                        Style::new().fg(pal().accent),
+                    ),
+                ];
+                let area = centered(f.area(), 74, 24);
+                f.render_widget(Clear, area);
+                f.render_widget(
+                    Paragraph::new(lines).wrap(Wrap { trim: true }).block(
+                        Block::bordered()
+                            .title(format!(" {} FF: 876 Preview · {batch_name} ", icon("👁", "o")))
+                            .border_type(BorderType::Rounded)
+                            .border_style(Style::new().fg(pal().accent))
+                            .padding(Padding::horizontal(1)),
+                    ),
+                    area,
+                );
+            }
+            Modal::ProfileList { batch_name, profiles, active_id, sel, .. } => {
+                let entries = profiles
+                    .iter()
+                    .map(|p| {
+                        let active = if p.id == *active_id { "● " } else { "  " };
+                        let mut spans = vec![
+                            Span::styled(
+                                format!("{active}{:<24}", p.name),
+                                Style::new().fg(if p.id == *active_id { pal().pass_fg } else { pal().accent_alt }).bold(),
+                            ),
+                            Span::styled(
+                                format!("CO ≥ {}%  ", db::fmt(p.co_target)),
+                                Style::new().fg(pal().fg),
+                            ),
+                            Span::styled(
+                                format!("{} grade bands", p.grade_bands.len()),
+                                Style::new().fg(pal().muted),
+                            ),
+                        ];
+                        if p.theory_pass.is_some() || p.practical_pass.is_some() {
+                            spans.push(Span::styled(
+                                format!(
+                                    "  ·  pass T {}% / P {}%",
+                                    p.theory_pass.map(db::fmt).unwrap_or_else(|| "–".into()),
+                                    p.practical_pass.map(db::fmt).unwrap_or_else(|| "–".into())
+                                ),
+                                Style::new().fg(pal().muted),
+                            ));
+                        }
+                        Line::from(spans)
+                    })
+                    .collect();
+                draw_manager_list(
+                    f,
+                    &format!(" {} Semester Profiles · {batch_name} ", icon("🎓", "@")),
+                    entries,
+                    *sel,
+                    "No profiles yet. Press a to create one (e.g. Semester 5).",
+                    "a add   e edit   d delete   Enter use for this batch   ↑↓ select   Esc close",
+                );
+            }
+            Modal::ProfileInput { fields, focus, error, .. } => draw_fields_modal(
+                f,
+                &format!(" {} Semester Profile ", icon("🎓", "@")),
+                &[
+                    "Profile name",
+                    "Grade bands (90:A+,80:A,70:B+)",
+                    "CO target %",
+                    "Theory pass % (optional)",
+                    "Practical pass % (optional)",
+                ],
+                fields,
+                *focus,
+                error.as_deref(),
+                "Tab/↑↓ field   Enter save   Esc cancel",
+            ),
+            Modal::SectionResults { batch_name, rows, sel, .. } => {
+                let entries = rows
+                    .iter()
+                    .map(|r| {
+                        let mut spans = vec![
+                            Span::styled(
+                                format!("{:<14}", r.scope),
+                                Style::new().fg(pal().muted),
+                            ),
+                            Span::styled(
+                                format!("{:<14}", r.label),
+                                Style::new().fg(pal().accent_alt).bold(),
+                            ),
+                            Span::styled(
+                                format!("{:>3} students  ", r.students),
+                                Style::new().fg(pal().fg),
+                            ),
+                            Span::styled(
+                                format!(
+                                    "avg {}  ",
+                                    r.avg_pct.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "–".into())
+                                ),
+                                Style::new().fg(pal().fg),
+                            ),
+                            Span::styled(
+                                format!(
+                                    "pass {}  ",
+                                    r.pass_rate.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "–".into())
+                                ),
+                                Style::new().fg(pal().pass_fg),
+                            ),
+                        ];
+                        for (co, pct) in &r.co {
+                            spans.push(Span::styled(
+                                format!("{co} {}  ", pct.map(|v| format!("{v:.0}%")).unwrap_or_else(|| "–".into())),
+                                Style::new().fg(pal().muted),
+                            ));
+                        }
+                        Line::from(spans)
+                    })
+                    .collect();
+                draw_manager_list(
+                    f,
+                    &format!(" {} Section & Project Group Results · {batch_name} ", icon("📊", "=")),
+                    entries,
+                    *sel,
+                    "No students or sections to summarize yet.",
+                    "x export   e profile/grades   ↑↓ select   Esc close",
+                );
             }
         }
     }

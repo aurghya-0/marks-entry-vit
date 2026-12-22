@@ -8,6 +8,7 @@ mod grid;
 mod model;
 mod modals;
 mod palette;
+mod profiles;
 mod query;
 mod sections;
 mod sort;
@@ -17,9 +18,12 @@ mod subjects;
 #[cfg(test)]
 mod tests;
 
-pub use analysis::{compute_batch_co_report, AttainMode, BatchHubState, ConsolidatedState};
+pub use analysis::{
+    compute_batch_co_report, compute_section_results, section_results_table, AttainMode, BatchHubState,
+    ConsolidatedState, SectionResultRow,
+};
 pub use grid::{CoReport, Grid, GridHit};
-pub use model::{Action, DetailsEdit, ExamSettingsState, ExportAction, ExportItem, Modal, PaletteCommand, Screen, Setup, StatsSource, UndoOp, ABSENT};
+pub use model::{Action, DetailsEdit, ExamSettingsState, ExportAction, ExportFormat, ExportItem, Modal, PaletteCommand, Screen, Setup, StatsSource, UndoOp, ABSENT};
 pub use query::{QuerySort, QueryState, StudentViewState};
 pub use sort::{SortDir, SortField, SortOrder};
 
@@ -165,6 +169,18 @@ impl App {
                 Modal::Ff876Identifiers { group_id, batch_name, meta, options, focus } => {
                     self.key_ff876_identifiers_modal(key, group_id, batch_name, meta, options, focus)
                 }
+                Modal::Ff876Preview { group_id, batch_name, meta } => {
+                    self.key_ff876_preview(key, group_id, batch_name, meta)
+                }
+                Modal::ProfileList { group_id, batch_name, profiles, active_id, sel } => {
+                    self.key_profile_list(key, group_id, batch_name, profiles, active_id, sel)
+                }
+                Modal::ProfileInput { group_id, batch_name, edit_id, fields, focus, error } => {
+                    self.key_profile_input(key, group_id, batch_name, edit_id, fields, focus, error)
+                }
+                Modal::SectionResults { group_id, batch_name, rows, sel } => {
+                    self.key_section_results(key, group_id, batch_name, rows, sel)
+                }
             }
             return;
         }
@@ -218,6 +234,8 @@ impl App {
                 Modal::Ff876Identifiers { focus, .. } => *focus = step(*focus, delta, 2),
                 Modal::SectionList { sel, sections, .. } => *sel = step(*sel, delta, sections.len()),
                 Modal::ProjectGroupList { sel, groups, .. } => *sel = step(*sel, delta, groups.len()),
+                Modal::ProfileList { sel, profiles, .. } => *sel = step(*sel, delta, profiles.len()),
+                Modal::SectionResults { sel, rows, .. } => *sel = step(*sel, delta, rows.len()),
                 _ => {}
             }
             return;

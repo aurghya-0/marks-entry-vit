@@ -28,6 +28,7 @@ src/
 │   ├── students.rs         # Individual student management
 │   ├── sections.rs         # Manage menu, sections (roll ranges) and project groups
 │   ├── subjects.rs         # Subject manager (name + code)
+│   ├── profiles.rs         # Semester profiles (shared settings, grades, catalog)
 │   ├── modals.rs           # Per-question, CO, import, export, and FF:876 modals
 │   ├── export.rs           # Export actions and file writers
 │   ├── attainment.rs       # CO attainment screen handlers
@@ -42,7 +43,10 @@ src/
 │   ├── subjects.rs         # Subjects (name + code) storage and lookup
 │   ├── groups.rs           # Project groups and student group assignments
 │   ├── students.rs         # Roster CSV/TXT parsing and import
-│   ├── csv_export.rs       # CSV export helpers and writers
+│   ├── profiles.rs         # Semester profiles, shared subject catalog, grade bands
+│   ├── csv_export.rs       # Shared export tables and CSV writers
+│   ├── json_export.rs      # JSON export writer
+│   ├── xlsx.rs             # Minimal Excel (.xlsx) writer
 │   ├── typst.rs            # Typst report generation and compilation
 │   ├── ff876.rs            # FF:876 metadata persistence and Typst form export
 │   └── tests.rs            # Database/export tests
@@ -69,12 +73,13 @@ All exported files are automatically organized under `exports/` in the current d
 ~/vit-marks/marks.db      # marks database (home folder)
 exports/                  # created wherever you run the command
 ├── <Batch>/
-│   ├── assessments/      # <exam>_<id>.csv, .typ, .pdf
-│   ├── consolidated/     # <batch>_consolidated.csv, .typ, .pdf
+│   ├── assessments/      # <exam>_<id>.csv, .json, .xlsx, .typ, .pdf
+│   ├── consolidated/     # <batch>_consolidated.csv, .json, .xlsx, .typ, .pdf
 │   ├── co_attainment/    # assessment_<id>_co_attainment.*, combined_co_attainment.*
-│   ├── students/         # <roll>_marksheet.typ, .pdf
+│   ├── results/          # section_results.csv, .json, .xlsx, .typ
+│   ├── students/         # <roll>_marksheet.typ, .pdf; <exam>_<id>_all_marksheets.typ, .pdf
 │   └── forms/            # FF876_acknowledgement.typ, .pdf
-└── queries/              # marks_query.csv, .typ, .pdf
+└── queries/              # marks_query.csv, .json, .xlsx, .typ, .pdf
 ```
 
 ## Features
@@ -82,6 +87,12 @@ exports/                  # created wherever you run the command
 - **New entry**: batch name, number of students and questions, optional per-question max marks (`y` in setup opens a dedicated `Q1..Qn` max-marks editor, or press `Ctrl+M` anytime in `Entry`), an optional passing total threshold (totals below it are highlighted red), and an optional roster CSV/TXT (`PRN, Name, Roll Number` CSV or 1-roll-per-line TXT to pre-fill roll numbers), then fill a spreadsheet-style grid (roll number + marks per question, live totals). Every entry is saved to `marks.db` as you move off a cell, so nothing is lost if you quit or crash. `Tab`/`Enter` next cell, arrows move, `A` in a marks cell marks the student absent (shown as `A`, `Absent` in the total; typing a mark or Backspace undoes it), `Ctrl+Z` undoes cell/absent/row edits, `Ctrl+M` edits per-question max marks, `Ctrl+O` maps COs per question, `Ctrl+N`/`Ctrl+D` add/delete a row, `Ctrl+S` checks everything is filled in (and within max marks) and writes the CSV.
 - **Multiple assessments per batch & Consolidated sheet**: inside Saved batches (`v`), open a batch (`Enter`) to view all its assessments (e.g., Mid Sem, Practicals, End Sem) sharing one imported roster (`u` → Import shared roster), grouped in the Batch Hub under their **Subject**. Assessments carry a **Subject** and a **Theory / Practical** type (set when adding one with `n`, or later in the inline exam info): the consolidated sheet keeps a mixed grand total and also shows the Theory and Practical breakdown when both types exist. Press `n` to add an assessment, `c` for the Consolidated Marks table (press `f` there to filter by subject), `x` to open the **Export menu** (assessment CSV/Typst, consolidated CSV/Typst, combined CO attainment CSV/Typst, or VIT **FF: 876** ESE answer-book viewing form), `u` to manage the batch, and `[`/`]` inside an assessment to switch between exams.
 - **Sections (for practicals)**: press `u` → Sections in the Batch Hub to divide a batch into sections by roll-number ranges (start and end roll, e.g. `S1: 21BCE001 – 21BCE030`). The manager shows each section's student count and flags ranges that overlap. Sections are shared by every assessment in the batch; the grid shows each student's section, `[`/`]` jump between section starts while entering marks (`,`/`.` in Assessment Details), and the Section column is included in CSV/Typst exports.
+- **Section & project-group results**: press `r` in the Batch Hub (or export them from the export menu) for per-section and per-project-group averages, pass rates and CO attainment, with CSV/JSON/Excel/Typst export.
+- **Semester profiles**: `u` → Semester profile manages per-semester settings shared by every batch of the profile: grade bands, CO target, theory/practical pass percentages, and one shared subject catalog (a subject added in one batch shows up in the others). Batches can be switched between profiles, and the profile is what makes a subject catalog span batches.
+- **Grades & component pass marks**: profiles carry configurable grading bands (e.g. `90:A+,80:A,70:B+`) plus separate theory and practical pass percentages. The consolidated sheet and its CSV/JSON/Excel/Typst exports gain a Grade column, and Pass/Below Pass respects each component's threshold when both are set. Press `e` in Consolidated Marks to edit the active profile's bands and thresholds.
+- **All-student marksheets**: the assessment export menu has "All Student Marksheets", which writes every student's marksheet of that assessment into one Typst document (one per page, `.pdf` when `typst` is installed) instead of exporting them one at a time.
+- **More export formats**: every marks, consolidated and query export is available as CSV, JSON and Excel (`.xlsx`) in addition to Typst reports; CO attainment and section results also export as JSON/Excel where it makes sense.
+- **FF: 876**: metadata (department, course, faculty, viewing slot, identifier choice) is remembered per subject, so every batch using that subject sees the same values, and a preview screen shows the form details before it is generated.
 - **Subjects with codes**: press `u` → Subjects in the Batch Hub to manage the batch's subjects (name + code, e.g. `Data Structures · DS201`). Assessments are grouped under their subject in the hub, a subject can be picked by name or code in Add Assessment or the inline exam info (`←`/`→` cycles through them there), and consolidated headers/exports use the subject label.
 - **Exam info (one screen)**: on the assessment screen press `e` to edit the assessment name, subject, Theory/Practical type, exam date and from/to time, and which sections the exam covers (`S1, S3` or `1,3`; blank = all sections) inline, without leaving the screen. `Enter` on the grid starts marks entry, and `s` opens the selected student's marksheet. Restricting sections rebuilds the exam's student rows (marks are kept by roll number) and asks first when entered marks would be removed.
 - **One exam settings panel**: `m` (max marks), `w` (weight), `p` (pass) and `c` (CO map) on the assessment screen all open the same tabbed panel instead of four separate modals. Edit across tabs and press `Enter` to save everything at once.
@@ -97,7 +108,7 @@ exports/                  # created wherever you run the command
 - **Student marksheet** (`s` on Main Menu, or `s` on any row in Assessment view): displays one student's marksheet privately (Name, PRN, Roll Number, question-wise marks/COs vs max, total, and Pass/Below Pass/Absent badge) without showing other students' scores, with Typst export via `x`.
 - **Navigation & mouse**: arrows everywhere, `g`/`G` for the first/last row, `PgUp`/`PgDn` to page through long grids and lists, and mouse support (click a cell in the marks grid to jump to it, scroll with the wheel).
 - **Command palette**: press `:` on any screen (or `/` where it is not already a shortcut) for a searchable list of the current screen's actions. Type to filter, `↑↓` select, `Enter` runs it, `Esc` closes.
-- **Data safety**: the SQLite database runs in WAL mode (with `synchronous=NORMAL`), and before any schema upgrade it is copied to `marks.db.bak` next to the database.
+- **Data safety**: the SQLite database runs in WAL mode (with `synchronous=NORMAL`), and before any schema upgrade it is copied to `marks.db.bak` next to the database. Schema changes are versioned with `PRAGMA user_version`, so each migration runs exactly once and old databases upgrade safely.
 - `Ctrl+C` quits. Unfinished batches show "N empty" in the list; open one and press `Enter` on the assessment to carry on.
 
 ## Screenshots
@@ -160,7 +171,7 @@ cargo install --git https://github.com/aurghya-0/marks-entry-vit
 
 ## Command line
 
-The binary can jump straight into a screen:
+The binary can jump straight into a screen, or run headless for scripting:
 
 ```text
 marks-entry-vit [options] [command]
@@ -172,17 +183,28 @@ view <id|name>             Open assessment details
 entry <id|name>            Open marks entry for an assessment
 consolidated <id|name>     Open consolidated marks of a batch
 attainment <id|name>       Open CO attainment for an assessment
-export <id|name>           Open the export menu for an assessment
-query [text]               Open marks query, optionally pre-filtered
+export <id|name>           Export a batch without opening the UI
+import roster <id|name> <file>  Import a roster CSV/TXT into a batch
+query [text] [--json]      Open marks query; --json prints it instead
 student <text>             Open a student's marksheet (roll/PRN/name)
 where                      Print the database path
 help / version
 
 --db <path>                Use a different database file
 --theme <light|dark>       Force the UI theme for this run
+--format <fmt>             Export format: csv (default), typst, json or xlsx
+--json                     Print machine-readable JSON (query)
 ```
 
 `<id|name>` is a numeric id (a leading `#` is allowed) or a case-insensitive part of the batch or exam name when it matches a single entry, e.g. `marks-entry-vit entry 3` or `marks-entry-vit view CSDS-A`.
+
+Headless examples:
+
+```sh
+marks-entry-vit export CSDS-A --format xlsx   # writes every assessment + consolidated
+marks-entry-vit import roster CSDS-A students.csv
+marks-entry-vit query 23BCE --json | jq .
+```
 
 ## Releases
 `.github/workflows/build.yml` builds Windows, Linux and macOS binaries on every push to `main` and on pull requests (download them from the run's Artifacts). Pushing a tag such as `v0.1.0` publishes every platform archive, the `.deb` and a generated Homebrew formula as a GitHub Release, and updates the apt repository on `gh-pages`; if a `HOMEBREW_TAP_TOKEN` secret is configured, the `<owner>/homebrew-tap` repository is updated too.

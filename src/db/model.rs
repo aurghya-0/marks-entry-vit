@@ -179,6 +179,78 @@ pub struct Subject {
     pub code: String,
 }
 
+/// One band of a grading scheme: percentages at or above `min_pct` earn `label`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GradeBand {
+    pub min_pct: f64,
+    pub label: String,
+}
+
+/// The default grading scheme (used until a profile overrides it).
+pub fn default_grade_bands() -> Vec<GradeBand> {
+    [("A+", 90.0), ("A", 80.0), ("B+", 70.0), ("B", 60.0), ("C", 50.0), ("D", 40.0)]
+        .into_iter()
+        .map(|(label, min_pct)| GradeBand { min_pct, label: label.to_string() })
+        .collect()
+}
+
+/// Parses `90:A+,80:A,...` into sorted (highest first) bands. Invalid entries are skipped.
+pub fn decode_grade_bands(raw: &str) -> Vec<GradeBand> {
+    let mut out: Vec<GradeBand> = Vec::new();
+    for part in raw.split(',') {
+        let Some((min, label)) = part.split_once(':') else { continue };
+        let Ok(min_pct) = min.trim().parse::<f64>() else { continue };
+        let label = label.trim();
+        if !(0.0..=100.0).contains(&min_pct) || label.is_empty() || label.chars().count() > 8 {
+            continue;
+        }
+        if out.iter().any(|b| b.label.eq_ignore_ascii_case(label)) {
+            continue;
+        }
+        out.push(GradeBand { min_pct, label: label.to_string() });
+    }
+    out.sort_by(|a, b| b.min_pct.total_cmp(&a.min_pct));
+    out
+}
+
+pub fn encode_grade_bands(bands: &[GradeBand]) -> String {
+    bands
+        .iter()
+        .map(|b| format!("{}:{}", b.min_pct, b.label))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Letter grade for a percentage; below every band is `F`.
+pub fn grade_for_pct(bands: &[GradeBand], pct: f64) -> String {
+    bands
+        .iter()
+        .find(|b| pct + 1e-9 >= b.min_pct)
+        .map(|b| b.label.clone())
+        .unwrap_or_else(|| "F".to_string())
+}
+
+/// A semester profile: settings shared by every batch of one semester, plus a
+/// shared subject catalog.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Profile {
+    pub id: i64,
+    pub name: String,
+    pub grade_bands: Vec<GradeBand>,
+    pub co_target: f64,
+    /// Minimum percentage of the theory component to pass (None = no check).
+    pub theory_pass: Option<f64>,
+    /// Minimum percentage of the practical component to pass (None = no check).
+    pub practical_pass: Option<f64>,
+}
+
+impl Profile {
+    pub fn grade_for(&self, pct: f64) -> String {
+        grade_for_pct(&self.grade_bands, pct)
+    }
+}
+
+
 impl Subject {
     pub fn label(&self) -> String {
         subject_label(&self.name, &self.code)

@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
 
 use super::*;
 
@@ -13,6 +14,10 @@ const MARKS_TABLE: &str = "CREATE TABLE marks (
     absent INTEGER NOT NULL DEFAULT 0
 )";
 
+/// Latest schema version. Every change to the schema is a new numbered step in
+/// [`run_migrations`]; never edit an already released step.
+pub const SCHEMA_VERSION: i32 = 2;
+
 pub fn open() -> Result<Connection, Box<dyn std::error::Error>> {
     let path = db_path();
     if let Some(dir) = path.parent() {
@@ -22,7 +27,7 @@ pub fn open() -> Result<Connection, Box<dyn std::error::Error>> {
     open_at(&path)
 }
 
-/// Opens (and initializes) a database at a custom path, e.g. from `--db`.
+/// Opens (and migrates) a database at a custom path, e.g. from `--db`.
 pub fn open_at(path: &std::path::Path) -> Result<Connection, Box<dyn std::error::Error>> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
@@ -32,13 +37,9 @@ pub fn open_at(path: &std::path::Path) -> Result<Connection, Box<dyn std::error:
     let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap_or_default();
     conn.execute_batch("PRAGMA synchronous = NORMAL;")?;
     backup_before_migration(&conn, path)?;
-    init_schema(&conn)?;
-    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+    run_migrations(&conn)?;
     Ok(conn)
 }
-
-/// Current schema version; bump it whenever `init_schema` learns a new migration.
-const SCHEMA_VERSION: i32 = 1;
 
 /// Copies the database next to itself (`<name>.db.bak`) before a schema upgrade, so a
 /// failed migration can never lose entered marks.
@@ -73,11 +74,30 @@ fn migrate_local_db(target: &std::path::Path) {
 #[cfg(test)]
 pub fn open_in_memory() -> rusqlite::Result<Connection> {
     let conn = Connection::open_in_memory()?;
-    init_schema(&conn)?;
+    run_migrations(&conn)?;
     Ok(conn)
 }
 
-fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
+/// Brings a database up to [`SCHEMA_VERSION`] by running each numbered step once,
+/// tracked with `PRAGMA user_version`.
+pub fn run_migrations(conn: &Connection) -> rusqlite::Result<()> {
+    let mut version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version == 0 {
+        // Version 0 predates versioned migrations: build the original schema and
+        // migrate any legacy data exactly like the old ad-hoc checks did.
+        migrate_v0_to_v1(conn)?;
+        version = 1;
+        conn.execute_batch("PRAGMA user_version = 1;")?;
+    }
+    if version < 2 {
+        migrate_v1_to_v2(conn)?;
+        conn.execute_batch("PRAGMA user_version = 2;")?;
+    }
+    Ok(())
+}
+
+/// v0 -> v1: the historical baseline schema (pre-versioning databases).
+fn migrate_v0_to_v1(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
          CREATE TABLE IF NOT EXISTS course_batches (
@@ -199,7 +219,7 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     if !has_table {
         conn.execute(MARKS_TABLE, [])?;
     } else if !column_exists(conn, "row_idx")? {
-        migrate(conn)?;
+        migrate_marks_table(conn)?;
     } else if !column_exists(conn, "absent")? {
         conn.execute("ALTER TABLE marks ADD COLUMN absent INTEGER NOT NULL DEFAULT 0", [])?;
     }
@@ -301,6 +321,89 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// v1 -> v2: semester profiles (shared settings and subject catalog), grade
+/// bands, component pass marks, and FF:876 metadata stored per subject.
+fn migrate_v1_to_v2(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS profiles (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             name TEXT NOT NULL DEFAULT '',
+             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+             grade_bands TEXT NOT NULL DEFAULT '',
+             co_target REAL NOT NULL DEFAULT 50.0,
+             theory_pass REAL,
+             practical_pass REAL
+         );",
+    )?;
+    if !table_column_exists(conn, "course_batches", "profile_id")? {
+        conn.execute(
+            "ALTER TABLE course_batches ADD COLUMN profile_id INTEGER REFERENCES profiles(id)",
+            [],
+        )?;
+    }
+    if !table_column_exists(conn, "subjects", "profile_id")? {
+        conn.execute(
+            "ALTER TABLE subjects ADD COLUMN profile_id INTEGER REFERENCES profiles(id)",
+            [],
+        )?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS subject_ff876 (
+             subject_id INTEGER PRIMARY KEY REFERENCES subjects(id) ON DELETE CASCADE,
+             department TEXT NOT NULL DEFAULT '',
+             course_name TEXT NOT NULL DEFAULT '',
+             course_code TEXT NOT NULL DEFAULT '',
+             year_div_branch TEXT NOT NULL DEFAULT '',
+             faculty_name TEXT NOT NULL DEFAULT '',
+             viewing_slot TEXT NOT NULL DEFAULT '',
+             show_roll INTEGER NOT NULL DEFAULT 1,
+             show_prn INTEGER NOT NULL DEFAULT 1
+         );",
+    )?;
+
+    let has_profile: bool = conn.prepare("SELECT 1 FROM profiles LIMIT 1")?.exists([])?;
+    if !has_profile {
+        conn.execute("INSERT INTO profiles (name) VALUES ('Default')", [])?;
+    }
+    let pid: i64 = conn.query_row("SELECT id FROM profiles ORDER BY id LIMIT 1", [], |r| r.get(0))?;
+    conn.execute("UPDATE course_batches SET profile_id = ?1 WHERE profile_id IS NULL", [pid])?;
+    conn.execute("UPDATE subjects SET profile_id = ?1 WHERE profile_id IS NULL", [pid])?;
+    merge_duplicate_subjects(conn)?;
+    Ok(())
+}
+
+/// Subjects now form one catalog per profile, so identical ones coming from
+/// different batches are merged (assessments are repointed, duplicates dropped).
+fn merge_duplicate_subjects(conn: &Connection) -> rusqlite::Result<()> {
+    let rows: Vec<(i64, i64, String, String)> = conn
+        .prepare("SELECT id, COALESCE(profile_id, 0), name, code FROM subjects ORDER BY id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut seen: HashMap<(i64, String), i64> = HashMap::new();
+    for (id, profile_id, name, code) in rows {
+        let code = code.trim();
+        let name = name.trim();
+        let key = if !code.is_empty() {
+            (profile_id, format!("code:{}", code.to_ascii_uppercase()))
+        } else if !name.is_empty() {
+            (profile_id, format!("name:{}", name.to_ascii_lowercase()))
+        } else {
+            continue;
+        };
+        match seen.get(&key) {
+            Some(&keep) if keep != id => {
+                conn.execute("UPDATE batches SET subject_id = ?1 WHERE subject_id = ?2", params![keep, id])?;
+                conn.execute("DELETE FROM subjects WHERE id = ?1", [id])?;
+            }
+            Some(_) => {}
+            None => {
+                seen.insert(key, id);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Reads a persisted setting (e.g. the chosen theme), if present.
 pub fn get_setting(conn: &Connection, key: &str) -> Option<String> {
     conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).ok()
@@ -320,7 +423,8 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Resul
     Ok(())
 }
 
-fn table_column_exists(conn: &Connection, table: &str, name: &str) -> rusqlite::Result<bool> {    conn.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))?
+fn table_column_exists(conn: &Connection, table: &str, name: &str) -> rusqlite::Result<bool> {
+    conn.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))?
         .exists([name])
 }
 
@@ -329,7 +433,7 @@ fn column_exists(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
 }
 
 /// Upgrades a database from an older version (marks always filled, no row_idx).
-fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+fn migrate_marks_table(conn: &Connection) -> rusqlite::Result<()> {
     if !column_exists(conn, "student_id")? {
         conn.execute("ALTER TABLE marks ADD COLUMN student_id TEXT NOT NULL DEFAULT ''", [])?;
     }
@@ -370,4 +474,3 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     tx.execute("DROP TABLE marks_old", [])?;
     tx.commit()
 }
-

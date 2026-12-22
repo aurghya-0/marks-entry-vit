@@ -464,12 +464,22 @@ impl App {
                     ExportItem {
                         label: "Query Matches — CSV",
                         desc: "marks_query.csv",
-                        action: ExportAction::Query { typst: false },
+                        action: ExportAction::Query { format: ExportFormat::Csv },
                     },
                     ExportItem {
                         label: "Query Matches — Typst",
                         desc: "marks_query.typ (+ .pdf)",
-                        action: ExportAction::Query { typst: true },
+                        action: ExportAction::Query { format: ExportFormat::Typst },
+                    },
+                    ExportItem {
+                        label: "Query Matches — JSON",
+                        desc: "marks_query.json",
+                        action: ExportAction::Query { format: ExportFormat::Json },
+                    },
+                    ExportItem {
+                        label: "Query Matches — Excel",
+                        desc: "marks_query.xlsx",
+                        action: ExportAction::Query { format: ExportFormat::Xlsx },
                     },
                 ],
                 sel: 0,

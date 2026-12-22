@@ -20,7 +20,7 @@ impl App {
     }
 
     pub(super) fn key_manage_menu(&mut self, key: KeyEvent, group_id: i64, batch_name: String, sel: usize) {
-        const N: usize = 5;
+        const N: usize = 6;
         let sel = sel.min(N - 1);
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {}
@@ -30,7 +30,7 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => {
                 self.modal = Some(Modal::ManageMenu { group_id, batch_name, sel: (sel + 1).min(N - 1) });
             }
-            KeyCode::Char(c @ '1'..='5') => {
+            KeyCode::Char(c @ '1'..='6') => {
                 self.open_manage_item(group_id, batch_name, (c as usize) - ('1' as usize));
             }
             KeyCode::Enter => self.open_manage_item(group_id, batch_name, sel),
@@ -46,7 +46,8 @@ impl App {
             1 => self.open_section_list(group_id, batch_name),
             2 => self.open_subject_list(group_id, batch_name),
             3 => self.open_project_group_list(group_id, batch_name),
-            _ => self.open_student_list(group_id, batch_name),
+            4 => self.open_student_list(group_id, batch_name),
+            _ => self.open_profile_list(group_id, batch_name),
         }
     }
 

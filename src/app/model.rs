@@ -1,6 +1,7 @@
 ﻿use crate::db;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use std::collections::{HashMap, HashSet};
+use super::analysis::SectionResultRow;
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Screen {
     #[default]
@@ -46,15 +47,37 @@ pub enum Action {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Csv,
+    Typst,
+    Json,
+    Xlsx,
+}
+
+impl ExportFormat {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "csv" => Some(ExportFormat::Csv),
+            "typ" | "typst" | "pdf" => Some(ExportFormat::Typst),
+            "json" => Some(ExportFormat::Json),
+            "xlsx" | "excel" | "xls" => Some(ExportFormat::Xlsx),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ExportAction {
-    GroupMarks { group_id: i64, typst: bool },
-    Assessment { id: i64, order: Option<Vec<usize>>, typst: bool },
-    Consolidated { group_id: i64, typst: bool },
-    CombinedCo { group_id: i64, typst: bool },
-    CurrentCo { typst: bool },
-    Query { typst: bool },
+    GroupMarks { group_id: i64, format: ExportFormat },
+    Assessment { id: i64, order: Option<Vec<usize>>, format: ExportFormat },
+    Consolidated { group_id: i64, format: ExportFormat },
+    CombinedCo { group_id: i64, format: ExportFormat },
+    CurrentCo { format: ExportFormat },
+    Query { format: ExportFormat },
     StudentTypst,
+    AllMarksheets { id: i64 },
+    SectionResults { group_id: i64, format: ExportFormat },
     Ff876Form(i64),
 }
 
@@ -187,6 +210,32 @@ pub enum Modal {
         meta: db::AckFormMeta,
         options: db::Ff876IdentifierOptions,
         focus: usize,
+    },
+    Ff876Preview {
+        group_id: i64,
+        batch_name: String,
+        meta: db::AckFormMeta,
+    },
+    ProfileList {
+        group_id: i64,
+        batch_name: String,
+        profiles: Vec<db::Profile>,
+        active_id: i64,
+        sel: usize,
+    },
+    ProfileInput {
+        group_id: i64,
+        batch_name: String,
+        edit_id: Option<i64>,
+        fields: [String; 5],
+        focus: usize,
+        error: Option<String>,
+    },
+    SectionResults {
+        group_id: i64,
+        batch_name: String,
+        rows: Vec<SectionResultRow>,
+        sel: usize,
     },
 }
 

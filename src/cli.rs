@@ -3,6 +3,7 @@
 use crate::app::{App, AttainMode, Screen};
 use crate::db;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rusqlite::Connection;
 
 pub const HELP: &str = "\
 marks-entry-vit - terminal marks entry and review for VIT
@@ -19,8 +20,9 @@ Commands:
   entry <id|name>            Open marks entry for an assessment
   consolidated <id|name>     Open consolidated marks of a batch
   attainment <id|name>       Open CO attainment for an assessment
-  export <id|name>           Open the export menu for an assessment
-  query [text]               Open marks query, optionally pre-filtered
+  export <id|name>           Export a batch without opening the UI
+  import roster <id|name> <file>  Import a roster CSV/TXT into a batch
+  query [text] [--json]      Open marks query; --json prints it instead
   student <text>             Open a student's marksheet (roll/PRN/name)
   where                      Print the database path
   help                       Show this help
@@ -29,6 +31,8 @@ Commands:
 Options:
   --db <path>       Use a different database file
   --theme <theme>   Force the UI theme for this run: light or dark
+  --format <fmt>    Export format: csv (default), typst, json or xlsx
+  --json            Print machine-readable JSON (query)
   -h, --help        Show this help
   -V, -v, --version Show the version
 
@@ -38,7 +42,9 @@ of the batch or exam name when it matches a single entry.
 Examples:
   marks-entry-vit entry 3
   marks-entry-vit view CSDS-A
-  marks-entry-vit query 23BCE
+  marks-entry-vit export CSDS-A --format xlsx
+  marks-entry-vit import roster CSDS-A students.csv
+  marks-entry-vit query 23BCE --json
   marks-entry-vit --theme light list
 ";
 
@@ -53,6 +59,10 @@ pub struct Invocation {
     pub command: Cli,
     pub db: Option<String>,
     pub theme: Option<Theme>,
+    /// `--json`: machine-readable output for headless commands.
+    pub json: bool,
+    /// `--format <csv|typst|json|xlsx>` for headless exports.
+    pub format: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +76,7 @@ pub enum Cli {
     Consolidated(String),
     Attainment(String),
     Export(String),
+    ImportRoster(String, String),
     Query(Option<String>),
     Student(String),
     Where,
@@ -76,6 +87,8 @@ pub enum Cli {
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let mut db = None;
     let mut theme = None;
+    let mut json = false;
+    let mut format = None;
     let mut words: Vec<String> = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -91,12 +104,23 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
             theme = Some(parse_theme(it.next().ok_or("--theme needs light or dark")?)?);
         } else if let Some(v) = arg.strip_prefix("--theme=") {
             theme = Some(parse_theme(v)?);
+        } else if arg == "--json" {
+            json = true;
+        } else if arg == "--format" {
+            format = Some(it.next().ok_or("--format needs csv, typst, json or xlsx")?.clone());
+        } else if let Some(v) = arg.strip_prefix("--format=") {
+            format = Some(v.to_string());
         } else {
             words.push(arg.to_string());
         }
     }
+    if let Some(fmt) = &format {
+        if crate::app::ExportFormat::parse(fmt).is_none() {
+            return Err(format!("unknown format \"{fmt}\" (use csv, typst, json or xlsx)"));
+        }
+    }
     let command = parse_command(&words)?;
-    Ok(Invocation { command, db, theme })
+    Ok(Invocation { command, db, theme, json, format })
 }
 
 fn parse_theme(v: &str) -> Result<Theme, String> {
@@ -135,7 +159,24 @@ fn parse_command(words: &[String]) -> Result<Cli, String> {
         "entry" | "edit" => target("entry").map(Cli::Entry),
         "consolidated" | "cons" => target("consolidated").map(Cli::Consolidated),
         "attainment" | "co" => target("attainment").map(Cli::Attainment),
-        "export" | "x" => target("export").map(Cli::Export),
+        "export" | "x" => target("id or name").map(Cli::Export),
+        "import" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("");
+            match sub {
+                "roster" => {
+                    let batch = rest
+                        .get(1)
+                        .ok_or("import roster needs a batch id or name")?
+                        .clone();
+                    let file = rest.get(2..).map(|r| r.join(" ")).unwrap_or_default();
+                    if file.trim().is_empty() {
+                        return Err("import roster needs a roster CSV/TXT file path".into());
+                    }
+                    Ok(Cli::ImportRoster(batch, file))
+                }
+                other => Err(format!("unknown import \"{other}\" (use: import roster <batch> <file>)")),
+            }
+        }
         "query" | "search" | "q" => Ok(Cli::Query(joined())),
         "student" | "marksheet" | "s" => target("student").map(Cli::Student),
         other => Err(format!("unknown command \"{other}\"")),
@@ -154,15 +195,15 @@ pub fn apply(app: &mut App, cmd: Cli) -> Result<(), String> {
         }
         Cli::List => app.open_list(),
         Cli::Batch(which) => {
-            let gid = resolve_group(app, &which)?;
+            let gid = resolve_group(&app.conn, &which)?;
             app.open_batch(gid);
         }
         Cli::View(which) => {
-            let id = resolve_assessment(app, &which)?;
+            let id = resolve_assessment(&app.conn, &which)?;
             app.open_view(id);
         }
         Cli::Entry(which) => {
-            let id = resolve_assessment(app, &which)?;
+            let id = resolve_assessment(&app.conn, &which)?;
             app.open_view(id);
             if let Some(g) = app.grid.as_mut() {
                 g.apply_sort(None);
@@ -170,21 +211,22 @@ pub fn apply(app: &mut App, cmd: Cli) -> Result<(), String> {
             app.screen = Screen::Entry;
         }
         Cli::Consolidated(which) => {
-            let gid = resolve_group(app, &which)?;
+            let gid = resolve_group(&app.conn, &which)?;
             app.open_consolidated(gid);
         }
         Cli::Attainment(which) => {
-            let id = resolve_assessment(app, &which)?;
+            let id = resolve_assessment(&app.conn, &which)?;
             app.open_view(id);
             app.attain_sel = 0;
             app.attain_mode = AttainMode::Assessment;
             app.screen = Screen::Attainment;
         }
         Cli::Export(which) => {
-            let id = resolve_assessment(app, &which)?;
+            let id = resolve_assessment(&app.conn, &which)?;
             app.open_view(id);
             app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
         }
+        Cli::ImportRoster(..) => {}
         Cli::Query(text) => {
             app.open_query(None, Screen::Menu);
             if let Some(text) = text {
@@ -211,9 +253,9 @@ fn parse_id(which: &str) -> Option<i64> {
     which.strip_prefix('#').unwrap_or(which).parse().ok()
 }
 
-fn resolve_assessment(app: &App, which: &str) -> Result<i64, String> {
+fn resolve_assessment(conn: &Connection, which: &str) -> Result<i64, String> {
     if let Some(id) = parse_id(which) {
-        return match db::load(&app.conn, id).map_err(|e| e.to_string())? {
+        return match db::load(conn, id).map_err(|e| e.to_string())? {
             Some(_) => Ok(id),
             None => Err(format!("assessment #{id} not found")),
         };
@@ -221,8 +263,8 @@ fn resolve_assessment(app: &App, which: &str) -> Result<i64, String> {
 
     let needle = which.trim().to_ascii_lowercase();
     let mut found: Vec<(i64, String, String)> = Vec::new();
-    for b in db::list_groups(&app.conn).map_err(|e| e.to_string())? {
-        let Ok(Some((group, assessments))) = db::load_group(&app.conn, b.id) else { continue };
+    for b in db::list_groups(conn).map_err(|e| e.to_string())? {
+        let Ok(Some((group, assessments))) = db::load_group(conn, b.id) else { continue };
         for a in assessments {
             let hay = format!("{} {}", group.name, a.exam_name).to_ascii_lowercase();
             if hay.contains(&needle) {
@@ -245,9 +287,9 @@ fn resolve_assessment(app: &App, which: &str) -> Result<i64, String> {
     }
 }
 
-fn resolve_group(app: &App, which: &str) -> Result<i64, String> {
+fn resolve_group(conn: &Connection, which: &str) -> Result<i64, String> {
     if let Some(id) = parse_id(which) {
-        return match db::load_group(&app.conn, id).map_err(|e| e.to_string())? {
+        return match db::load_group(conn, id).map_err(|e| e.to_string())? {
             Some(_) => Ok(id),
             None => Err(format!("batch #{id} not found")),
         };
@@ -255,7 +297,7 @@ fn resolve_group(app: &App, which: &str) -> Result<i64, String> {
 
     let needle = which.trim().to_ascii_lowercase();
     let mut found: Vec<(i64, String)> = Vec::new();
-    for g in db::list_groups(&app.conn).map_err(|e| e.to_string())? {
+    for g in db::list_groups(conn).map_err(|e| e.to_string())? {
         if g.name.to_ascii_lowercase().contains(&needle) {
             found.push((g.id, g.name));
         }
@@ -268,6 +310,96 @@ fn resolve_group(app: &App, which: &str) -> Result<i64, String> {
             found.iter().take(4).map(|(id, name)| format!("#{id} {name}")).collect::<Vec<_>>().join(", ")
         )),
     }
+}
+
+/// `export <batch> [--format ...]`: writes every assessment plus the
+/// consolidated sheet of the batch and returns the written paths.
+pub fn run_export(
+    conn: &Connection,
+    which: &str,
+    format: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let fmt = match format {
+        Some(raw) => crate::app::ExportFormat::parse(raw)
+            .ok_or_else(|| format!("unknown format \"{raw}\" (use csv, typst, json or xlsx)"))?,
+        None => crate::app::ExportFormat::Csv,
+    };
+    let gid = resolve_group(conn, which)?;
+    let (_, assessments) = db::load_group(conn, gid)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("batch #{gid} not found"))?;
+    let mut written = Vec::new();
+    for a in &assessments {
+        let res = match fmt {
+            crate::app::ExportFormat::Csv => db::export_csv_ordered(conn, a.id, None),
+            crate::app::ExportFormat::Typst => db::export_typst_ordered(conn, a.id, None),
+            crate::app::ExportFormat::Json => db::export_assessment_json(conn, a.id, None),
+            crate::app::ExportFormat::Xlsx => db::export_assessment_xlsx(conn, a.id, None),
+        };
+        written.push(res.map_err(|e| e.to_string())?);
+    }
+    let cs = crate::app::ConsolidatedState::build(conn, gid)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("batch #{gid} not found"))?;
+    let payload = cs.export_payload();
+    let res = match fmt {
+        crate::app::ExportFormat::Csv => db::export_consolidated_csv(
+            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.rows,
+        ),
+        crate::app::ExportFormat::Typst => db::export_consolidated_typst(
+            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.grand_hdr,
+            &payload.rows, &payload.subtitle,
+        ),
+        crate::app::ExportFormat::Json => db::export_consolidated_json(
+            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.rows,
+        ),
+        crate::app::ExportFormat::Xlsx => db::export_consolidated_xlsx(
+            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.rows,
+        ),
+    };
+    written.push(res.map_err(|e| e.to_string())?);
+    Ok(written)
+}
+
+/// `import roster <batch> <file>`: merges a roster into the batch.
+pub fn run_import_roster(conn: &Connection, which: &str, file: &str) -> Result<String, String> {
+    let gid = resolve_group(conn, which)?;
+    let students = db::parse_students_csv(file)?;
+    let count = students.len();
+    db::import_group_students(conn, gid, &students).map_err(|e| e.to_string())?;
+    Ok(format!("Imported {count} students into batch #{gid}."))
+}
+
+/// `query <text> --json`: prints matching records as a JSON array.
+pub fn run_query_json(conn: &Connection, text: Option<&str>) -> Result<String, String> {
+    let (_, records) = db::load_all_records(conn).map_err(|e| e.to_string())?;
+    let terms: Vec<String> = text
+        .unwrap_or("")
+        .split_whitespace()
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    let filtered: Vec<&db::QueryRecord> = records
+        .iter()
+        .filter(|r| {
+            if terms.is_empty() {
+                return true;
+            }
+            let hay = format!(
+                "{} {} {} {} {} {} {} {}",
+                r.roll_number,
+                r.prn,
+                r.name,
+                r.batch_name,
+                r.exam_name,
+                r.subject,
+                r.subject_code,
+                r.exam_type.label()
+            )
+            .to_ascii_lowercase();
+            terms.iter().all(|t| hay.contains(t))
+        })
+        .collect();
+    Ok(db::query_records_json(&filtered))
 }
 
 #[cfg(test)]
@@ -292,6 +424,14 @@ mod tests {
         assert_eq!(command(&["consolidated", "CSDS-A"]), Cli::Consolidated("CSDS-A".into()));
         assert_eq!(command(&["attainment", "#4"]), Cli::Attainment("#4".into()));
         assert_eq!(command(&["export", "2"]), Cli::Export("2".into()));
+        assert_eq!(
+            command(&["import", "roster", "3", "students.csv"]),
+            Cli::ImportRoster("3".into(), "students.csv".into())
+        );
+        assert_eq!(
+            command(&["import", "roster", "CSDS-A", "my roster.csv"]),
+            Cli::ImportRoster("CSDS-A".into(), "my roster.csv".into())
+        );
         assert_eq!(command(&["query"]), Cli::Query(None));
         assert_eq!(command(&["query", "101"]), Cli::Query(Some("101".into())));
         assert_eq!(command(&["student", "Aarav"]), Cli::Student("Aarav".into()));
@@ -301,6 +441,8 @@ mod tests {
         assert_eq!(command(&["entry", "3", "--help"]), Cli::Help);
         assert!(parse_args(&["entry"]).is_err());
         assert!(parse_args(&["student"]).is_err());
+        assert!(parse_args(&["import"]).is_err());
+        assert!(parse_args(&["import", "roster", "3"]).is_err());
         assert!(parse_args(&["nope"]).is_err());
     }
 
@@ -316,8 +458,18 @@ mod tests {
         assert_eq!(inv.theme, Some(Theme::Dark));
         assert_eq!(inv.db.as_deref(), Some("custom.db"));
 
+        let inv = parse_args(&["--json", "--format", "xlsx", "query", "101"]).unwrap();
+        assert_eq!(inv.command, Cli::Query(Some("101".into())));
+        assert!(inv.json);
+        assert_eq!(inv.format.as_deref(), Some("xlsx"));
+
+        let inv = parse_args(&["--format=typst", "export", "2"]).unwrap();
+        assert_eq!(inv.format.as_deref(), Some("typst"));
+
         assert!(parse_args(&["--theme", "purple"]).is_err());
         assert!(parse_args(&["--db"]).is_err());
+        assert!(parse_args(&["--format", "yaml"]).is_err());
+        assert!(parse_args(&["--format"]).is_err());
     }
 
     #[test]
@@ -337,5 +489,30 @@ mod tests {
         let mut app2 = App::new(db::open_in_memory().unwrap());
         assert!(apply(&mut app2, Cli::View("missing".into())).is_err());
         assert!(apply(&mut app2, Cli::View("77".into())).is_err());
+    }
+
+    #[test]
+    fn headless_export_import_and_query_work() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 2, 2, None, &[]).unwrap();
+        let roster = std::env::temp_dir().join(format!("cli_roster_{}.csv", std::process::id()));
+        std::fs::write(&roster, "PRN,Name,Roll\n231001,Aarav Sharma,101\n231002,Diya Patel,102\n").unwrap();
+
+        let msg = run_import_roster(&conn, "CSDS-A", roster.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&roster);
+        assert!(msg.contains("Imported 2"));
+
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        let json = run_query_json(&conn, Some("Aarav")).unwrap();
+        assert!(json.contains("Aarav Sharma"));
+        assert!(!json.contains("Diya Patel"));
+
+        let paths = run_export(&conn, "CSDS-A", Some("json")).unwrap();
+        assert_eq!(paths.len(), 2); // the assessment + consolidated
+        assert!(paths.iter().all(|p| p.ends_with(".json")));
+        for p in &paths {
+            assert!(std::path::Path::new(p).exists(), "{p} should exist");
+        }
+        let _ = std::fs::remove_dir_all("exports");
     }
 }

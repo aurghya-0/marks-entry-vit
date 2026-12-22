@@ -771,9 +771,17 @@
         let mut app = App::new(conn);
         app.open_batch(gid);
         app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
-        assert!(matches!(&app.modal, Some(Modal::ExportMenu { items, .. }) if items.len() == 7));
-        // Select option 7: VIT Form FF: 876
-        app.on_key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+        let ff_idx = match &app.modal {
+            Some(Modal::ExportMenu { items, .. }) => items
+                .iter()
+                .position(|i| i.label.contains("FF: 876"))
+                .expect("FF: 876 item in the export menu"),
+            _ => panic!("expected the export menu"),
+        };
+        for _ in 0..ff_idx {
+            app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(matches!(&app.modal, Some(Modal::AckForm { fields, .. }) if fields[3] == "CSDS-A"));
 
         for c in "CS".chars() {
@@ -795,9 +803,11 @@
         assert_eq!(saved.course_name, "DBMS");
         assert_eq!(saved.year_div_branch, "CSDS-A");
 
-        // Choose "Roll Number only" and export.
+        // Choose "Roll Number only", preview, then export.
         app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert!(matches!(&app.modal, Some(Modal::AckIdChoice { sel: 1, .. })));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::Ff876Preview { .. })));
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let saved = db::load_ack_meta(&app.conn, gid).unwrap();
         assert!(saved.show_roll);
@@ -1332,4 +1342,113 @@
         }
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.screen, Screen::List);
+    }
+
+    #[test]
+    fn section_results_and_grades_summarize_marks() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 1, 4, None, &[Some(20.0)]).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        db::save_section(&conn, gid, None, "S1", "101", "102").unwrap();
+        db::save_section(&conn, gid, None, "S2", "103", "104").unwrap();
+        db::save_project_group(&conn, gid, None, "G1", "Capstone").unwrap();
+        db::set_student_group(&conn, gid, "101", "G1").unwrap();
+        db::set_student_group(&conn, gid, "102", "G1").unwrap();
+        for (i, roll) in ["101", "102", "103", "104"].iter().enumerate() {
+            db::set_roll(&conn, id, i, roll).unwrap();
+        }
+        db::set_co_map(&conn, id, &[Some("CO1".into())]).unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(18.0)).unwrap();
+        db::set_mark(&conn, id, 1, 1, Some(15.0)).unwrap();
+        db::set_mark(&conn, id, 2, 1, Some(5.0)).unwrap();
+        db::set_absent(&conn, id, 3, true).unwrap();
+        db::set_group_pass_marks(&conn, gid, Some(8.0)).unwrap();
+
+        let rows = compute_section_results(&conn, gid).unwrap();
+        let s1 = rows.iter().find(|r| r.scope == "Section" && r.label == "S1").unwrap();
+        assert_eq!(s1.students, 2);
+        assert_eq!(s1.marked, 2);
+        assert!((s1.avg_total.unwrap() - 16.5).abs() < 1e-9);
+        assert!((s1.avg_pct.unwrap() - 82.5).abs() < 1e-9);
+        assert!((s1.pass_rate.unwrap() - 100.0).abs() < 1e-9);
+        assert_eq!(s1.co[0].1, Some(100.0));
+        let s2 = rows.iter().find(|r| r.scope == "Section" && r.label == "S2").unwrap();
+        assert_eq!(s2.students, 2);
+        assert_eq!(s2.marked, 1);
+        assert!((s2.pass_rate.unwrap()).abs() < 1e-9);
+        assert_eq!(s2.co[0].1, Some(0.0));
+        let g1 = rows.iter().find(|r| r.scope == "Project group" && r.label == "G1").unwrap();
+        assert_eq!(g1.students, 2);
+
+        let table = section_results_table(&rows);
+        assert!(table.headers.contains(&"Pass Rate %".to_string()));
+        assert_eq!(table.rows.len(), rows.len());
+
+        // Grades and component pass marks come from the active profile.
+        let pid = db::profile_id_for_group(&conn, gid).unwrap();
+        db::save_profile(
+            &conn,
+            Some(pid),
+            "Semester 5",
+            &db::decode_grade_bands("90:A+,80:A,70:B+,60:B,50:C,40:D"),
+            50.0,
+            Some(80.0),
+            Some(50.0),
+        )
+        .unwrap();
+        let cs = ConsolidatedState::build(&conn, gid).unwrap().unwrap();
+        assert_eq!(cs.grade_for_total(18.0), "A+");
+        assert_eq!(cs.grade_for_total(15.0), "B+");
+        assert_eq!(cs.grade_for_total(5.0), "F");
+        assert_eq!(cs.row_passed(0), Some(true)); // 18 / 20 clears the 80% theory pass
+        assert_eq!(cs.row_passed(1), Some(false)); // 15 / 20 does not
+        assert_eq!(cs.row_status(1), "Below Pass");
+        let payload = cs.export_payload();
+        assert!(payload.headers.iter().any(|h| h.contains("Mid Sem")));
+        assert_eq!(payload.rows[0].grade, "A+");
+    }
+
+    #[test]
+    fn manage_menu_opens_semester_profile_editor() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "CSDS-A", 1, 1, None, &[]).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        let mut app = App::new(conn);
+        app.open_batch(gid);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::ManageMenu { .. })));
+        app.on_key(KeyEvent::new(KeyCode::Char('6'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::ProfileList { .. })));
+
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::ProfileInput { .. })));
+        for c in "Semester 5".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        // Name -> bands -> CO target -> theory pass -> practical pass -> save.
+        for _ in 0..5 {
+            app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        }
+        assert!(matches!(&app.modal, Some(Modal::ProfileList { .. })));
+        let profiles = db::load_profiles(&app.conn).unwrap();
+        assert!(profiles.iter().any(|p| p.name == "Semester 5"));
+        assert_eq!(db::profile_id_for_group(&app.conn, gid).unwrap(), profiles.last().unwrap().id);
+    }
+
+    #[test]
+    fn batch_hub_r_opens_section_results_with_export_menu() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 1, 2, None, &[Some(10.0)]).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        db::save_section(&conn, gid, None, "S1", "101", "101").unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+
+        let mut app = App::new(conn);
+        app.open_batch(gid);
+        app.on_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::SectionResults { rows, .. }) if !rows.is_empty()));
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::ExportMenu { items, .. }) if items.len() == 4));
     }

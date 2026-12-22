@@ -220,6 +220,7 @@ use super::*;
                 scores: vec!["16".into(), "18".into()],
                 grand_total: "34".into(),
                 status: "Pass".into(),
+                grade: String::new(),
                 section: String::new(),
                 group_number: String::new(),
                 project_title: String::new(),
@@ -296,6 +297,7 @@ use super::*;
                 scores: vec!["15".into()],
                 grand_total: "15".into(),
                 status: "Pass".into(),
+                grade: String::new(),
                 section: String::new(),
                 group_number: String::new(),
                 project_title: String::new(),
@@ -412,6 +414,7 @@ use super::*;
                 scores: vec!["16".into()],
                 grand_total: "21".into(),
                 status: "Pass".into(),
+                grade: String::new(),
                 section: "S1".into(),
                 group_number: "G1".into(),
                 project_title: "Capstone".into(),
@@ -422,7 +425,7 @@ use super::*;
         .unwrap();
         let txt = std::fs::read_to_string(&out).unwrap();
         let _ = std::fs::remove_file(&out);
-        assert!(txt.contains("PRN,Name,Roll Number,Section,Mid Sem (/20),Grand Total,Theory,Practical,Status,Group,Project"));
+        assert!(txt.contains("PRN,Name,Roll Number,Section,Mid Sem (/20),Grand Total,Theory,Practical,Status,Group,Project,Grade"));
         assert!(txt.contains("231001,Aarav,101,S1,16,21,16,5,Pass,G1,Capstone"));
     }
 
@@ -552,8 +555,8 @@ use super::*;
         assert!(new_id != ds && new_id != maths);
         assert_eq!(load_subjects(&conn, gid).unwrap().len(), 3);
 
-        // Duplicate codes are rejected.
-        assert!(save_subject(&conn, gid, None, "Other", "DS201").is_err());
+        // Duplicate codes reuse the existing subject in the shared catalog.
+        assert_eq!(save_subject(&conn, gid, None, "Other", "DS201").unwrap(), ds);
 
         // Linking and unlinking.
         set_subject(&conn, id, Some(ds)).unwrap();
@@ -578,6 +581,9 @@ use super::*;
                 [id],
             )
             .unwrap();
+            // Pretend this database predates the versioned migrations so the
+            // legacy subject text is migrated on the next open.
+            conn.execute_batch("PRAGMA user_version = 0;").unwrap();
             id
         };
         let conn = open_at(&path).unwrap();
@@ -607,7 +613,7 @@ use super::*;
         let conn = open_at(&path).unwrap();
         assert!(backup.exists(), "a pre-migration backup should be written");
         let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, SCHEMA_VERSION);
         drop(conn);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&backup);
@@ -759,4 +765,135 @@ use super::*;
         assert_eq!(info.students, 1);
         assert!(rows.iter().all(|r| r.0 != "201"));
         assert!(load_group_students(&conn, gid).unwrap().is_empty());
+    }
+
+    #[test]
+    fn versioned_migrations_track_user_version_and_are_idempotent() {
+        let conn = open_in_memory().unwrap();
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+
+        // Running again on an up-to-date database changes nothing.
+        run_migrations(&conn).unwrap();
+        let again: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(again, SCHEMA_VERSION);
+
+        // A v1 database is upgraded to the latest version.
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+        run_migrations(&conn).unwrap();
+        let upgraded: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(upgraded, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn profiles_are_shared_per_semester_and_grade_totals() {
+        let conn = open_in_memory().unwrap();
+        let a = create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 1, 2, None, &[]).unwrap();
+        let b = create_batch_with_exam(&conn, "CSDS-B", "Mid Sem", 1, 2, None, &[]).unwrap();
+        let ga = load(&conn, a).unwrap().unwrap().0.group_id;
+        let gb = load(&conn, b).unwrap().unwrap().0.group_id;
+
+        // Subjects belong to the profile catalog, so both batches see them.
+        let sid = save_subject(&conn, ga, None, "Data Structures", "DS201").unwrap();
+        assert_eq!(load_subjects(&conn, gb).unwrap().len(), 1);
+        assert_eq!(resolve_subject(&conn, gb, "ds201").unwrap(), Some(sid));
+
+        // Profile settings are shared by every batch of the profile.
+        let bands = decode_grade_bands("90:A+,80:A,40:D");
+        assert_eq!(grade_for_pct(&bands, 85.0), "A");
+        assert_eq!(grade_for_pct(&bands, 39.0), "F");
+        let pid = profile_id_for_group(&conn, ga).unwrap();
+        assert_eq!(profile_id_for_group(&conn, gb).unwrap(), pid);
+        save_profile(&conn, Some(pid), "Semester 5", &bands, 60.0, Some(40.0), Some(35.0)).unwrap();
+        let profile = profile_for_group(&conn, gb).unwrap().unwrap();
+        assert_eq!(profile.name, "Semester 5");
+        assert_eq!(profile.theory_pass, Some(40.0));
+        assert_eq!(profile.practical_pass, Some(35.0));
+        assert_eq!(profile.grade_for(92.0), "A+");
+
+        // A second profile is isolated from the first.
+        let other = save_profile(&conn, None, "Semester 6", &default_grade_bands(), 50.0, None, None).unwrap();
+        set_group_profile(&conn, gb, other).unwrap();
+        assert_eq!(profile_id_for_group(&conn, gb).unwrap(), other);
+        assert_eq!(profile_id_for_group(&conn, ga).unwrap(), pid);
+    }
+
+    #[test]
+    fn ff876_metadata_is_remembered_per_subject() {
+        let conn = open_in_memory().unwrap();
+        let a = create_batch_with_exam(&conn, "CSDS-A", "End Sem", 1, 1, None, &[]).unwrap();
+        let b = create_batch_with_exam(&conn, "CSDS-B", "End Sem", 1, 1, None, &[]).unwrap();
+        let ga = load(&conn, a).unwrap().unwrap().0.group_id;
+        let gb = load(&conn, b).unwrap().unwrap().0.group_id;
+        let sid = save_subject(&conn, ga, None, "DBMS", "CS301").unwrap();
+        set_subject(&conn, a, Some(sid)).unwrap();
+        set_subject(&conn, b, Some(sid)).unwrap();
+
+        let meta = AckFormMeta {
+            department: "Computer Science".into(),
+            course_name: "DBMS".into(),
+            course_code: "CS301".into(),
+            year_div_branch: "SY CSDS-A".into(),
+            faculty_name: "Prof. ABC".into(),
+            viewing_slot: "20/12/2026".into(),
+            show_roll: true,
+            show_prn: false,
+        };
+        save_ack_meta(&conn, ga, &meta).unwrap();
+        // The other batch uses the same subject, so it sees the same metadata.
+        let loaded = load_ack_meta(&conn, gb).unwrap();
+        assert_eq!(loaded.department, "Computer Science");
+        assert_eq!(loaded.course_name, "DBMS");
+        assert!(!loaded.show_prn);
+    }
+
+    #[test]
+    fn json_and_xlsx_table_exports_escape_and_pack_correctly() {
+        let headers = vec!["Name".to_string(), "Total".to_string()];
+        let rows = vec![vec!["Aarav \"A\" & Co".to_string(), "18".to_string()]];
+        let json = table_to_json(&headers, &rows);
+        assert!(json.contains("\\\"A\\\""), "quotes must be escaped: {json}");
+        assert!(json.contains("\"Total\": 18"), "numbers stay numbers: {json}");
+
+        let p = std::env::temp_dir().join(format!("table_export_{}.xlsx", std::process::id()));
+        write_table_xlsx(p.to_str().unwrap(), "Marks & More", &headers, &rows).unwrap();
+        let bytes = std::fs::read(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(&bytes[..4], b"PK\x03\x04");
+        // Entries are stored uncompressed, so the sheet XML is readable.
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("inlineStr"));
+        assert!(text.contains("Aarav &quot;A&quot; &amp; Co"));
+    }
+
+    #[test]
+    fn all_student_marksheets_export_as_one_document() {
+        let conn = open_in_memory().unwrap();
+        let id = create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 2, 2, None, &[]).unwrap();
+        import_students(
+            &conn,
+            id,
+            &[
+                StudentInfo { prn: "231001".into(), name: "Aarav".into(), roll_number: "101".into() },
+                StudentInfo { prn: "231002".into(), name: "Diya".into(), roll_number: "102".into() },
+            ],
+        )
+        .unwrap();
+        set_mark(&conn, id, 0, 1, Some(5.0)).unwrap();
+        set_mark(&conn, id, 1, 2, Some(6.0)).unwrap();
+
+        let p = std::env::temp_dir().join(format!("all_marksheets_{}.typ", std::process::id()));
+        let res = export_all_students_typst_to(&conn, id, p.to_str().unwrap()).unwrap();
+        let pdf = p.with_extension("pdf");
+        if res.ends_with(".pdf") {
+            assert!(!p.exists());
+            assert!(pdf.exists() && std::fs::metadata(&pdf).unwrap().len() > 0);
+        } else {
+            let txt = std::fs::read_to_string(&p).unwrap();
+            assert!(txt.contains("Aarav"));
+            assert!(txt.contains("Diya"));
+            assert!(txt.contains("#pagebreak()"));
+        }
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(&pdf);
     }

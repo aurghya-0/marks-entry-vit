@@ -2,119 +2,39 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::*;
 impl App {
-    pub(super) fn export_consolidated_for(&mut self, cs: &ConsolidatedState, typst: bool) {
-        let headers: Vec<String> = cs
-            .assessments
-            .iter()
-            .map(|a| {
-                let mut label = String::new();
-                let subject = a.subject_label();
-                if !subject.is_empty() {
-                    label.push_str(&subject);
-                    label.push_str(" · ");
-                }
-                label.push_str(&a.exam_name);
-                label.push_str(&format!(" [{}]", a.exam_type.short()));
-                match a.effective_max() {
-                    Some(m) => format!("{label} (/{})", db::fmt(m)),
-                    None => label,
-                }
-            })
-            .collect();
-        let rows: Vec<db::ConsolidatedCsvRow> = cs
-            .order
-            .iter()
-            .map(|&ri| {
-                let r = &cs.rows[ri];
-                let show_split = cs.has_practical();
-                let scores = r
-                    .cells
-                    .iter()
-                    .map(|c| {
-                        if c.absent {
-                            "A".into()
-                        } else if c.pending {
-                            String::new()
-                        } else {
-                            db::fmt((c.scaled * 100.0).round() / 100.0)
-                        }
-                    })
-                    .collect();
-                let grand_total = if r.all_absent {
-                    "A".into()
-                } else if r.has_any {
-                    db::fmt((r.grand_total * 100.0).round() / 100.0)
-                } else {
-                    String::new()
-                };
-                let status = if r.all_absent {
-                    "Absent"
-                } else if cs.is_below_pass(ri) {
-                    "Below Pass"
-                } else if cs.group.pass_marks.is_some() && r.has_any {
-                    "Pass"
-                } else if r.has_any {
-                    "Marked"
-                } else {
-                    "Pending"
-                };
-                db::ConsolidatedCsvRow {
-                    prn: r.prn.clone(),
-                    name: r.name.clone(),
-                    roll_number: r.roll_number.clone(),
-                    scores,
-                    grand_total,
-                    status: status.into(),
-                    section: r.section.clone(),
-                    group_number: r.group_number.clone(),
-                    project_title: r.project_title.clone(),
-                    theory_total: if !show_split {
-                        String::new()
-                    } else if r.all_absent {
-                        "A".into()
-                    } else if r.theory_any {
-                        db::fmt((r.theory_total * 100.0).round() / 100.0)
-                    } else {
-                        String::new()
-                    },
-                    practical_total: if !show_split {
-                        String::new()
-                    } else if r.all_absent {
-                        "A".into()
-                    } else if r.practical_any {
-                        db::fmt((r.practical_total * 100.0).round() / 100.0)
-                    } else {
-                        String::new()
-                    },
-                }
-            })
-            .collect();
-        let res = if typst {
-            let grand_hdr = match cs.grand_max() {
-                Some(gm) => format!("Grand (/{})", db::fmt(gm)),
-                None => "Grand Total".into(),
-            };
-            let pass_part = cs
-                .group
-                .pass_marks
-                .map(|p| format!(" · Pass ≥ {}", db::fmt(p)))
-                .unwrap_or_default();
-            let sub = format!(
-                "Students: {} · Assessments: {}{pass_part}",
-                cs.rows.len(),
-                cs.assessments.len()
-            );
-            db::export_consolidated_typst(
+    pub(super) fn export_consolidated_for(&mut self, cs: &ConsolidatedState, format: ExportFormat) {
+        let payload = cs.export_payload();
+        let res = match format {
+            ExportFormat::Csv => db::export_consolidated_csv(
                 &cs.group.name,
                 cs.group.id,
                 cs.has_roster,
-                &headers,
-                &grand_hdr,
-                &rows,
-                &sub,
-            )
-        } else {
-            db::export_consolidated_csv(&cs.group.name, cs.group.id, cs.has_roster, &headers, &rows)
+                &payload.headers,
+                &payload.rows,
+            ),
+            ExportFormat::Typst => db::export_consolidated_typst(
+                &cs.group.name,
+                cs.group.id,
+                cs.has_roster,
+                &payload.headers,
+                &payload.grand_hdr,
+                &payload.rows,
+                &payload.subtitle,
+            ),
+            ExportFormat::Json => db::export_consolidated_json(
+                &cs.group.name,
+                cs.group.id,
+                cs.has_roster,
+                &payload.headers,
+                &payload.rows,
+            ),
+            ExportFormat::Xlsx => db::export_consolidated_xlsx(
+                &cs.group.name,
+                cs.group.id,
+                cs.has_roster,
+                &payload.headers,
+                &payload.rows,
+            ),
         };
         match res {
             Ok(p) => self.status = Some((format!("Exported {p}"), true)),
@@ -122,9 +42,9 @@ impl App {
         }
     }
 
-    pub(super) fn export_consolidated_group(&mut self, group_id: i64, typst: bool) {
+    pub(super) fn export_consolidated_group(&mut self, group_id: i64, format: ExportFormat) {
         match ConsolidatedState::build(&self.conn, group_id) {
-            Ok(Some(cs)) => self.export_consolidated_for(&cs, typst),
+            Ok(Some(cs)) => self.export_consolidated_for(&cs, format),
             Ok(None) => self.err("That batch no longer exists.".into()),
             Err(e) => self.err(format!("Export failed: {e}")),
         }
@@ -171,38 +91,35 @@ impl App {
 
     pub(super) fn run_export_action(&mut self, action: ExportAction) {
         match action {
-            ExportAction::GroupMarks { group_id, typst } => self.export_group(group_id, typst),
-            ExportAction::Assessment { id, order, typst } => {
-                if typst {
-                    self.export_typst(id, order.as_deref());
-                } else {
-                    self.export(id, order.as_deref());
-                }
+            ExportAction::GroupMarks { group_id, format } => self.export_group(group_id, format),
+            ExportAction::Assessment { id, order, format } => {
+                self.export_assessment(id, order.as_deref(), format)
             }
-            ExportAction::Consolidated { group_id, typst } => {
-                self.export_consolidated_group(group_id, typst);
+            ExportAction::Consolidated { group_id, format } => {
+                self.export_consolidated_group(group_id, format);
             }
-            ExportAction::CombinedCo { group_id, typst } => {
+            ExportAction::CombinedCo { group_id, format } => {
                 match compute_batch_co_report(&self.conn, group_id) {
                     Ok(Some((group, _, report))) => {
-                        self.write_co_export(&group.name, group.id, group.co_target, &report, true, typst);
+                        self.write_co_export(&group.name, group.id, group.co_target, &report, true, format);
                     }
                     Ok(None) => self.err("That batch no longer exists.".into()),
                     Err(e) => self.err(format!("CO export failed: {e}")),
                 }
             }
-            ExportAction::CurrentCo { typst } => self.export_attainment(typst),
-            ExportAction::Query { typst } => {
+            ExportAction::CurrentCo { format } => self.export_attainment(format),
+            ExportAction::Query { format } => {
                 let recs: Vec<&QueryRecord> = self
                     .query
                     .filtered
                     .iter()
                     .map(|&i| &self.query.records[i])
                     .collect();
-                let res = if typst {
-                    db::export_query_typst(&recs)
-                } else {
-                    db::export_query_csv(&recs)
+                let res = match format {
+                    ExportFormat::Csv => db::export_query_csv(&recs),
+                    ExportFormat::Typst => db::export_query_typst(&recs),
+                    ExportFormat::Json => db::export_query_json(&recs),
+                    ExportFormat::Xlsx => db::export_query_xlsx(&recs),
                 };
                 self.status = Some(match res {
                     Ok(path) => (format!("Exported {} matches to {path}", recs.len()), true),
@@ -217,7 +134,52 @@ impl App {
                     });
                 }
             }
+            ExportAction::AllMarksheets { id } => {
+                self.status = Some(match db::export_all_students_typst(&self.conn, id) {
+                    Ok(path) => (format!("Exported all student marksheets to {path}"), true),
+                    Err(e) => (format!("Export failed: {e}"), false),
+                });
+            }
+            ExportAction::SectionResults { group_id, format } => {
+                self.export_section_results(group_id, format);
+            }
             ExportAction::Ff876Form(gid) => self.open_ack_form_modal(gid),
+        }
+    }
+
+    pub(super) fn export_section_results(&mut self, group_id: i64, format: ExportFormat) {
+        let Ok(Some((group, _))) = db::load_group(&self.conn, group_id) else {
+            return self.err("That batch no longer exists.".into());
+        };
+        let rows = match compute_section_results(&self.conn, group_id) {
+            Ok(rows) => rows,
+            Err(e) => return self.err(format!("Could not compute section results: {e}")),
+        };
+        if rows.is_empty() {
+            return self.status = Some(("No students or sections to summarize yet.".into(), false));
+        }
+        let table = section_results_table(&rows);
+        let res = match format {
+            ExportFormat::Csv => db::batch_export_file(&group.name, "results", "section_results.csv")
+                .and_then(|path| db::write_table_csv(&path, &table)),
+            ExportFormat::Json => db::batch_export_file(&group.name, "results", "section_results.json")
+                .and_then(|path| db::write_table_json(&path, &table.headers, &table.rows)),
+            ExportFormat::Xlsx => db::batch_export_file(&group.name, "results", "section_results.xlsx")
+                .and_then(|path| db::write_table_xlsx(&path, "Section Results", &table.headers, &table.rows)),
+            ExportFormat::Typst => db::batch_export_file(&group.name, "results", "section_results.typ")
+                .and_then(|path| {
+                    db::export_table_typst(
+                        &path,
+                        &group.name,
+                        "Section & Project Group Results",
+                        "",
+                        &table,
+                    )
+                }),
+        };
+        match res {
+            Ok(p) => self.status = Some((format!("Exported {p}"), true)),
+            Err(e) => self.err(format!("Export failed: {e}")),
         }
     }
 
@@ -364,10 +326,7 @@ impl App {
                 if let Err(e) = db::save_ack_meta(&self.conn, group_id, &meta) {
                     return self.err(format!("Could not save FF:876 details: {e}"));
                 }
-                match db::export_ff876_typst(&self.conn, group_id, &batch_name, &meta) {
-                    Ok(out) => self.status = Some((format!("Exported FF:876 form to {out}"), true)),
-                    Err(e) => self.err(format!("FF:876 export failed: {e}")),
-                }
+                self.open_ff876_preview(group_id, batch_name, meta);
             }
             _ => self.modal = Some(Modal::AckIdChoice { group_id, batch_name, meta, sel }),
         }
@@ -419,16 +378,7 @@ impl App {
                 if let Err(e) = db::save_ack_meta(&self.conn, group_id, &meta) {
                     return self.err(format!("Could not save FF:876 details: {e}"));
                 }
-                match db::export_ff876_typst_with_options(
-                    &self.conn,
-                    group_id,
-                    &batch_name,
-                    &meta,
-                    options,
-                ) {
-                    Ok(out) => self.status = Some((format!("Exported FF:876 form to {out}"), true)),
-                    Err(e) => self.err(format!("FF:876 export failed: {e}")),
-                }
+                self.open_ff876_preview(group_id, batch_name, meta);
             }
             _ => {
                 self.modal = Some(Modal::Ff876Identifiers {
@@ -438,35 +388,82 @@ impl App {
         }
     }
 
-    pub(super) fn export_group(&mut self, gid: i64, typst: bool) {
+    /// Shows the FF:876 header metadata and identifier choice before writing the form.
+    pub(super) fn open_ff876_preview(
+        &mut self,
+        group_id: i64,
+        batch_name: String,
+        meta: db::AckFormMeta,
+    ) {
+        self.modal = Some(Modal::Ff876Preview { group_id, batch_name, meta });
+    }
+
+    pub(super) fn key_ff876_preview(
+        &mut self,
+        key: KeyEvent,
+        group_id: i64,
+        batch_name: String,
+        mut meta: db::AckFormMeta,
+    ) {
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Char('e' | 'E') => {
+                let fields = [
+                    meta.department.clone(),
+                    meta.course_name.clone(),
+                    meta.course_code.clone(),
+                    meta.year_div_branch.clone(),
+                    meta.faculty_name.clone(),
+                    meta.viewing_slot.clone(),
+                ];
+                self.modal = Some(Modal::AckForm { group_id, batch_name, fields, focus: 0, error: None });
+            }
+            KeyCode::Char('r' | 'R') => {
+                meta.show_roll = !meta.show_roll;
+                self.modal = Some(Modal::Ff876Preview { group_id, batch_name, meta });
+            }
+            KeyCode::Char('p' | 'P') => {
+                meta.show_prn = !meta.show_prn;
+                self.modal = Some(Modal::Ff876Preview { group_id, batch_name, meta });
+            }
+            KeyCode::Enter => {
+                if let Err(e) = db::save_ack_meta(&self.conn, group_id, &meta) {
+                    return self.err(format!("Could not save FF:876 details: {e}"));
+                }
+                let options = db::Ff876IdentifierOptions::from(&meta);
+                match db::export_ff876_typst_with_options(&self.conn, group_id, &batch_name, &meta, options) {
+                    Ok(out) => self.status = Some((format!("Exported FF:876 form to {out}"), true)),
+                    Err(e) => self.err(format!("FF:876 export failed: {e}")),
+                }
+            }
+            _ => self.modal = Some(Modal::Ff876Preview { group_id, batch_name, meta }),
+        }
+    }
+
+    pub(super) fn export_group(&mut self, gid: i64, format: ExportFormat) {
         if let Ok(Some((_, assessments))) = db::load_group(&self.conn, gid) {
             if assessments.len() == 1 {
-                if typst {
-                    self.export_typst(assessments[0].id, None);
-                } else {
-                    self.export(assessments[0].id, None);
-                }
+                self.export_assessment(assessments[0].id, None, format);
             } else {
-                self.export_consolidated_group(gid, typst);
+                self.export_consolidated_group(gid, format);
             }
         }
     }
 
-    pub(super) fn export(&mut self, id: i64, order: Option<&[usize]>) {
-        self.status = Some(match db::export_csv_ordered(&self.conn, id, order) {
+    pub(super) fn export_assessment(&mut self, id: i64, order: Option<&[usize]>, format: ExportFormat) {
+        let res = match format {
+            ExportFormat::Csv => db::export_csv_ordered(&self.conn, id, order),
+            ExportFormat::Typst => db::export_typst_ordered(&self.conn, id, order),
+            ExportFormat::Json => db::export_assessment_json(&self.conn, id, order),
+            ExportFormat::Xlsx => db::export_assessment_xlsx(&self.conn, id, order),
+        };
+        self.status = Some(match res {
             Ok(path) => (format!("Exported {path}"), true),
             Err(e) => (format!("Export failed: {e}"), false),
         });
     }
 
-    pub(super) fn export_typst(&mut self, id: i64, order: Option<&[usize]>) {
-        self.status = Some(match db::export_typst_ordered(&self.conn, id, order) {
-            Ok(path) => (format!("Exported Typst to {path}"), true),
-            Err(e) => (format!("Typst export failed: {e}"), false),
-        });
-    }
-
-    pub(super) fn export_attainment(&mut self, typst: bool) {
+    pub(super) fn export_attainment(&mut self, format: ExportFormat) {
         let (batch_name, id, target_pct, rep, combined) = match &self.attain_mode {
             AttainMode::Combined { group, report, .. } => {
                 (group.name.clone(), group.id, group.co_target, report.clone(), true)
@@ -477,7 +474,7 @@ impl App {
                 (g.name.clone(), id, g.co_target, g.co_report(), false)
             }
         };
-        self.write_co_export(&batch_name, id, target_pct, &rep, combined, typst);
+        self.write_co_export(&batch_name, id, target_pct, &rep, combined, format);
     }
 
     pub(super) fn write_co_export(
@@ -487,7 +484,7 @@ impl App {
         target_pct: f64,
         rep: &CoReport,
         combined: bool,
-        typst: bool,
+        format: ExportFormat,
     ) {
         if rep.stats.is_empty() {
             self.status = Some(("No COs mapped yet. Attach COs on assessments first.".into(), false));
@@ -509,28 +506,36 @@ impl App {
                 level: s.level,
             })
             .collect();
-        let res = if typst {
-            let ov_pct = rep
-                .overall_attainment_pct
-                .map(|v| format!("{v:.1}%"))
-                .unwrap_or_else(|| "—".into());
-            let ov_lvl = rep
-                .mean_level
-                .map(|v| format!("{v:.2} / 3"))
-                .unwrap_or_else(|| "—".into());
-            let sub = format!(
-                "Target: ≥ {}% · Present: {} · Absent (excl.): {} · Avg Attainment: {} · Mean Level: {}",
-                db::fmt(target_pct),
-                rep.present,
-                rep.absent,
-                ov_pct,
-                ov_lvl
-            );
-            db::export_co_attainment_typst(batch_name, id, combined, target_pct, &csv_rows, &sub)
-        } else if combined {
-            db::export_combined_co_attainment_csv(batch_name, id, target_pct, &csv_rows)
-        } else {
-            db::export_co_attainment_csv(batch_name, id, target_pct, &csv_rows)
+        let res = match format {
+            ExportFormat::Typst => {
+                let ov_pct = rep
+                    .overall_attainment_pct
+                    .map(|v| format!("{v:.1}%"))
+                    .unwrap_or_else(|| "—".into());
+                let ov_lvl = rep
+                    .mean_level
+                    .map(|v| format!("{v:.2} / 3"))
+                    .unwrap_or_else(|| "—".into());
+                let sub = format!(
+                    "Target: ≥ {}% · Present: {} · Absent (excl.): {} · Avg Attainment: {} · Mean Level: {}",
+                    db::fmt(target_pct),
+                    rep.present,
+                    rep.absent,
+                    ov_pct,
+                    ov_lvl
+                );
+                db::export_co_attainment_typst(batch_name, id, combined, target_pct, &csv_rows, &sub)
+            }
+            ExportFormat::Json => {
+                db::export_co_attainment_json(batch_name, id, combined, target_pct, &csv_rows)
+            }
+            ExportFormat::Xlsx => {
+                db::export_co_attainment_xlsx(batch_name, id, combined, target_pct, &csv_rows)
+            }
+            ExportFormat::Csv if combined => {
+                db::export_combined_co_attainment_csv(batch_name, id, target_pct, &csv_rows)
+            }
+            ExportFormat::Csv => db::export_co_attainment_csv(batch_name, id, target_pct, &csv_rows),
         };
         match res {
             Ok(p) => self.status = Some((format!("Saved {p}"), true)),

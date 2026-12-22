@@ -238,7 +238,11 @@ pub fn create_batch_with_exam(
     max_marks: &[Option<f64>],
 ) -> rusqlite::Result<i64> {
     let tx = conn.unchecked_transaction()?;
-    tx.execute("INSERT INTO course_batches (name) VALUES (?1)", [batch_name])?;
+    let profile_id = ensure_default_profile(&tx)?;
+    tx.execute(
+        "INSERT INTO course_batches (name, profile_id) VALUES (?1, ?2)",
+        params![batch_name, profile_id],
+    )?;
     let group_id = tx.last_insert_rowid();
     tx.execute(
         "INSERT INTO batches (name, num_students, num_questions, pass_marks, max_marks, group_id, exam_name)
@@ -642,6 +646,27 @@ pub fn load_students(conn: &Connection, id: i64) -> rusqlite::Result<Vec<Student
 /// - 2-column CSV with headers (`Roll` + `Name` or `PRN`)
 /// - 3+ column CSV (`PRN, Name, Roll Number` with optional header in any column order)
 
+/// Keeps a profile's shared subject catalog alive when its origin batch is
+/// removed: move the subjects to another batch of the same profile first.
+fn keep_subject_catalog(conn: &Connection, group_id: i64) -> rusqlite::Result<()> {
+    let profile: Option<i64> = conn
+        .query_row("SELECT profile_id FROM course_batches WHERE id = ?1", [group_id], |r| r.get(0))
+        .ok()
+        .flatten();
+    let Some(pid) = profile else { return Ok(()) };
+    let other: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM course_batches WHERE profile_id = ?1 AND id != ?2 ORDER BY id LIMIT 1",
+            params![pid, group_id],
+            |r| r.get(0),
+        )
+        .ok();
+    if let Some(other) = other {
+        conn.execute("UPDATE subjects SET group_id = ?1 WHERE group_id = ?2", params![other, group_id])?;
+    }
+    Ok(())
+}
+
 pub fn delete(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     let group_id: Option<i64> = conn
         .query_row("SELECT group_id FROM batches WHERE id = ?1", [id], |r| r.get(0))
@@ -652,6 +677,7 @@ pub fn delete(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     if let Some(gid) = group_id {
         let remaining: i64 = conn.query_row("SELECT COUNT(*) FROM batches WHERE group_id = ?1", [gid], |r| r.get(0))?;
         if remaining == 0 {
+            keep_subject_catalog(conn, gid)?;
             conn.execute("DELETE FROM students WHERE group_id = ?1", [gid])?;
             conn.execute("DELETE FROM course_batches WHERE id = ?1", [gid])?;
         }
@@ -662,6 +688,7 @@ pub fn delete(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 }
 
 pub fn delete_group(conn: &Connection, group_id: i64) -> rusqlite::Result<()> {
+    keep_subject_catalog(conn, group_id)?;
     conn.execute("DELETE FROM marks WHERE batch_id IN (SELECT id FROM batches WHERE group_id = ?1)", [group_id])?;
     conn.execute("DELETE FROM students WHERE group_id = ?1", [group_id])?;
     conn.execute("DELETE FROM batches WHERE group_id = ?1", [group_id])?;

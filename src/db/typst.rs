@@ -125,18 +125,9 @@ fn typst_header_block(h: &TypstHeader) -> String {
     s
 }
 
-/// Shared Typst document writer producing a ready-to-compile A4 `.typ` report.
-pub fn write_typst_table(
-    path: &str,
-    header: &TypstHeader,
-    headers: &[String],
-    col_widths: &[&str],
-    aligns: &[TypstAlign],
-    rows: &[Vec<TypstCell>],
-    footer_note: Option<&str>,
-) -> Result<String, Box<dyn Error>> {
+/// Page and text defaults shared by every generated Typst report.
+pub(super) fn typst_page_setup(landscape: bool) -> String {
     use std::fmt::Write as _;
-    let landscape = headers.len() > 8;
     let mut doc = String::new();
     let _ = writeln!(
         doc,
@@ -148,9 +139,18 @@ pub fn write_typst_table(
     );
     let _ = writeln!(doc, "#set par(leading: 0.65em)");
     let _ = writeln!(doc, "#show table: set text(size: 8.5pt)");
-    doc.push_str(&typst_header_block(header));
-    let _ = writeln!(doc, "#v(10pt)");
+    doc
+}
 
+/// The `#table(...)` expression for one report table.
+pub(super) fn typst_table_expr(
+    headers: &[String],
+    col_widths: &[&str],
+    aligns: &[TypstAlign],
+    rows: &[Vec<TypstCell>],
+) -> String {
+    use std::fmt::Write as _;
+    let mut doc = String::new();
     let align_str = aligns
         .iter()
         .map(|a| match a {
@@ -182,6 +182,25 @@ pub fn write_typst_table(
         let _ = writeln!(doc, "  {line},");
     }
     let _ = writeln!(doc, ")");
+    doc
+}
+
+/// Shared Typst document writer producing a ready-to-compile A4 `.typ` report.
+pub fn write_typst_table(
+    path: &str,
+    header: &TypstHeader,
+    headers: &[String],
+    col_widths: &[&str],
+    aligns: &[TypstAlign],
+    rows: &[Vec<TypstCell>],
+    footer_note: Option<&str>,
+) -> Result<String, Box<dyn Error>> {
+    use std::fmt::Write as _;
+    let landscape = headers.len() > 8;
+    let mut doc = typst_page_setup(landscape);
+    doc.push_str(&typst_header_block(header));
+    let _ = writeln!(doc, "#v(10pt)");
+    doc.push_str(&typst_table_expr(headers, col_widths, aligns, rows));
     if let Some(note) = footer_note.filter(|s| !s.is_empty()) {
         let _ = writeln!(doc, "#v(6pt)");
         let _ = writeln!(
@@ -192,6 +211,41 @@ pub fn write_typst_table(
     }
     std::fs::write(path, doc)?;
     Ok(compile_typst_if_available(path))
+}
+
+/// Exports an already-rendered table (`ExportTable`) as a Typst report.
+pub fn export_table_typst(
+    path: &str,
+    title: &str,
+    exam: &str,
+    subtitle: &str,
+    table: &ExportTable,
+) -> Result<String, Box<dyn Error>> {
+    let widths: Vec<&str> = table
+        .headers
+        .iter()
+        .enumerate()
+        .map(|(i, _)| if i == 0 { "1fr" } else { "auto" })
+        .collect();
+    let aligns: Vec<TypstAlign> = table
+        .headers
+        .iter()
+        .enumerate()
+        .map(|(i, _)| if i == 0 { TypstAlign::Left } else { TypstAlign::Right })
+        .collect();
+    let rows: Vec<Vec<TypstCell>> = table
+        .rows
+        .iter()
+        .map(|r| r.iter().map(TypstCell::plain).collect())
+        .collect();
+    let header = TypstHeader {
+        org: None,
+        title,
+        exam: (!exam.is_empty()).then_some(exam),
+        subtitle,
+        details: &[],
+    };
+    write_typst_table(path, &header, &table.headers, &widths, &aligns, &rows, None)
 }
 
 /// Compiles `typ_path` to a sibling `.pdf` if `typst` is installed on `PATH`, removing the
@@ -530,6 +584,9 @@ pub fn export_consolidated_typst_to(
     headers.push("Status".into());
     widths.push("auto");
     aligns.push(TypstAlign::Center);
+    headers.push("Grade".into());
+    widths.push("auto");
+    aligns.push(TypstAlign::Center);
     if has_group {
         headers.extend(["Group".into(), "Project".into()]);
         widths.extend(["auto", "1fr"]);
@@ -584,6 +641,15 @@ pub fn export_consolidated_typst_to(
                 ));
             }
             cells.push(TypstCell::styled(&r.status, st_tone));
+            let grade_tone = match r.grade.as_str() {
+                "" => TypstTone::Muted,
+                "F" => TypstTone::Fail,
+                _ => TypstTone::Pass,
+            };
+            cells.push(TypstCell::styled(
+                if r.grade.is_empty() { "—" } else { &r.grade },
+                grade_tone,
+            ));
             if has_group {
                 cells.push(TypstCell::styled(
                     if r.group_number.is_empty() { "—" } else { &r.group_number },
@@ -804,6 +870,44 @@ pub fn export_student_typst(rec: &QueryRecord) -> Result<String, Box<dyn Error>>
 }
 
 pub fn export_student_typst_to(rec: &QueryRecord, path: &str) -> Result<String, Box<dyn Error>> {
+    let mut doc = typst_page_setup(false);
+    doc.push_str(&marksheet_section(rec));
+    std::fs::write(path, doc)?;
+    Ok(compile_typst_if_available(path))
+}
+
+/// Exports every student's marksheet of one assessment into a single Typst
+/// document (one marksheet per page), instead of exporting them one at a time.
+pub fn export_all_students_typst(conn: &Connection, assessment_id: i64) -> Result<String, Box<dyn Error>> {
+    let (info, _) = load(conn, assessment_id)?.ok_or("batch not found")?;
+    let filename = format!("{}_all_marksheets.typ", assessment_export_stem(&info, assessment_id));
+    let path = batch_export_path(&info.name, "students", &filename)?;
+    export_all_students_typst_to(conn, assessment_id, &path)
+}
+
+pub fn export_all_students_typst_to(
+    conn: &Connection,
+    assessment_id: i64,
+    path: &str,
+) -> Result<String, Box<dyn Error>> {
+    let records = records_for_assessment(conn, assessment_id)?;
+    if records.is_empty() {
+        return Err("no students with marks in this assessment yet".into());
+    }
+    let mut doc = typst_page_setup(false);
+    for (i, rec) in records.iter().enumerate() {
+        if i > 0 {
+            doc.push_str("#pagebreak()\n");
+        }
+        doc.push_str(&marksheet_section(rec));
+    }
+    std::fs::write(path, doc)?;
+    Ok(compile_typst_if_available(path))
+}
+
+/// Header + question table of one student's marksheet.
+fn marksheet_section(rec: &QueryRecord) -> String {
+    use std::fmt::Write as _;
     let has_co = rec.co_map.iter().any(|c| c.is_some());
     let has_max = rec.max_marks.iter().any(|m| m.is_some());
     let mut headers = vec!["Question".to_string()];
@@ -911,6 +1015,9 @@ pub fn export_student_typst_to(rec: &QueryRecord, path: &str) -> Result<String, 
         subtitle: &subtitle,
         details: &details,
     };
-    write_typst_table(path, &header, &headers, &widths, &aligns, &t_rows, None)
+    let mut doc = typst_header_block(&header);
+    let _ = writeln!(doc, "#v(10pt)");
+    doc.push_str(&typst_table_expr(&headers, &widths, &aligns, &t_rows));
+    doc
 }
 
