@@ -5,39 +5,44 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
     let complete_batches = app.batches.iter().filter(|b| b.missing == 0).count();
     let pending_batches = total_batches.saturating_sub(complete_batches);
 
-    let show_banner = area.height >= 16 && area.width >= 60;
+    let show_banner = area.height >= 14 && area.width >= 56;
     let card_w = 62u16.min(area.width);
     let list_h = 7u16;
 
     let menu_area = if show_banner {
-        let block_h = 6 + 2 + list_h;
+        let banner_h = 4u16;
+        let block_h = banner_h + 2 + list_h;
         let v_area = centered(area, area.width, block_h);
         let [banner_rect, stats_rect, list_rect] = Layout::vertical([
-            Constraint::Length(6),
+            Constraint::Length(banner_h),
             Constraint::Length(2),
             Constraint::Length(list_h),
         ])
         .areas(v_area);
 
-        let logo = [
-            r" __  __   _   ___ _  _____   ___ _  _ _____ _____   __",
-            r"|  \/  | /_\ | _ \ |/ / __| | __| \| |_   _| _ \ \ / /",
-            r"| |\/| |/ _ \|   / ' <\__ \ | _|| .` | | | |   /\ V / ",
-            r"|_|  |_/_/ \_\_|_\_|\_\___/ |___|_|\_| |_| |_|_\ |_|  ",
-        ];
-        let mut banner_lines: Vec<Line> = logo
-            .iter()
-            .map(|l| Line::styled(*l, Style::new().fg(pal().accent).bold()).alignment(Alignment::Center))
-            .collect();
-        banner_lines.push(
+        let masthead = vec![
             Line::from(vec![
-                Span::styled(format!("{} VIT ", icon("🎓", "@")), Style::new().fg(pal().accent_alt).bold()),
-                Span::styled("Exam Marks Entry & Review", Style::new().fg(pal().muted)),
+                Span::styled(format!("{}  ", icon("🎓", "@")), Style::new().fg(pal().accent_alt)),
+                Span::styled("VIT Pune", Style::new().fg(pal().accent_alt).bold()),
+                Span::styled("  ·  Academic assessment workspace", Style::new().fg(pal().muted)),
             ])
             .alignment(Alignment::Center),
-        );
-        f.render_widget(Paragraph::new(banner_lines), banner_rect);
+            Line::from(Span::styled("Marks Entry", Style::new().fg(pal().accent).bold()))
+                .alignment(Alignment::Center),
+            Line::from(Span::styled("Exam marks entry, review & export", Style::new().fg(pal().fg)))
+                .alignment(Alignment::Center),
+            Line::default(),
+        ];
+        f.render_widget(Paragraph::new(masthead), banner_rect);
 
+        let theme_footer = Line::from(vec![
+            Span::styled(format!("{} DB: ", icon("💾", "")), Style::new().fg(pal().muted)),
+            Span::styled(db::db_path_short(), Style::new().fg(pal().accent)),
+            Span::styled("  ·  Theme: ", Style::new().fg(pal().muted)),
+            Span::styled(current_theme().label(), Style::new().fg(pal().accent_alt).bold()),
+            Span::styled(" (t)", Style::new().fg(pal().muted)),
+        ])
+        .alignment(Alignment::Center);
         let stats_lines = if total_batches == 0 {
             vec![
                 Line::from(vec![
@@ -48,27 +53,24 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
                     ),
                 ])
                 .alignment(Alignment::Center),
-                Line::from(vec![
-                    Span::styled("DB: ", Style::new().fg(pal().muted)),
-                    Span::styled(db::db_path_short(), Style::new().fg(pal().accent)),
-                ])
-                .alignment(Alignment::Center),
+                theme_footer,
             ]
         } else {
-            vec![Line::from(vec![
-                Span::styled(format!("{} Batches: ", icon("📚", "#")), Style::new().fg(pal().muted)),
-                Span::styled(total_batches.to_string(), Style::new().fg(pal().fg).bold()),
-                Span::styled("   ✅ Complete: ", Style::new().fg(pal().muted)),
-                Span::styled(complete_batches.to_string(), Style::new().fg(pal().pass_fg).bold()),
-                Span::styled("   ⏳ Pending: ", Style::new().fg(pal().muted)),
-                Span::styled(
-                    pending_batches.to_string(),
-                    Style::new().fg(if pending_batches > 0 { pal().accent_alt } else { pal().muted }).bold(),
-                ),
-                Span::styled("   💾 DB: ", Style::new().fg(pal().muted)),
-                Span::styled(db::db_path_short(), Style::new().fg(pal().accent)),
-            ])
-            .alignment(Alignment::Center)]
+            vec![
+                Line::from(vec![
+                    Span::styled(format!("{} Batches: ", icon("📚", "#")), Style::new().fg(pal().muted)),
+                    Span::styled(total_batches.to_string(), Style::new().fg(pal().fg).bold()),
+                    Span::styled(format!("   {} Complete: ", icon("✅", "+")), Style::new().fg(pal().muted)),
+                    Span::styled(complete_batches.to_string(), Style::new().fg(pal().pass_fg).bold()),
+                    Span::styled(format!("   {} Pending: ", icon("⏳", "~")), Style::new().fg(pal().muted)),
+                    Span::styled(
+                        pending_batches.to_string(),
+                        Style::new().fg(if pending_batches > 0 { pal().accent_alt } else { pal().muted }).bold(),
+                    ),
+                ])
+                .alignment(Alignment::Center),
+                theme_footer,
+            ]
         };
         f.render_widget(Paragraph::new(stats_lines), stats_rect);
 
@@ -95,16 +97,16 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
             Span::raw(" "),
             Span::styled(
                 format!("[{key}]"),
-                if selected { Style::new().fg(on(pal().accent)).bold() } else { Style::new().fg(pal().accent_alt).bold() },
+                if selected { Style::new().fg(on(pal().selection)).bold() } else { Style::new().fg(pal().accent_alt).bold() },
             ),
             Span::raw("  "),
             Span::styled(
                 format!("{:<22}", title),
-                if selected { Style::new().fg(on(pal().accent)).bold() } else { Style::new().fg(pal().fg).bold() },
+                if selected { Style::new().fg(on(pal().selection)).bold() } else { Style::new().fg(pal().fg).bold() },
             ),
             Span::styled(
                 *desc,
-                if selected { Style::new().fg(on(pal().accent)) } else { Style::new().fg(pal().muted) },
+                if selected { Style::new().fg(on(pal().selection)) } else { Style::new().fg(pal().muted) },
             ),
         ]);
         ListItem::new(line)

@@ -10,7 +10,7 @@ use super::student::{draw_query, draw_student};
 
 fn draw_help_modal(f: &mut Frame, app: &App, scroll: usize) {
     let area = centered(f.area(), 76, f.area().height.saturating_sub(4).max(10));
-    f.render_widget(Clear, area);
+    clear_area(f, area);
     let outer = Block::bordered()
         .title(format!(" {} Help · {screen_name} ", icon("❓", "?"), screen_name = screen_title(app)))
         .border_type(BorderType::Rounded)
@@ -58,7 +58,7 @@ fn draw_help_modal(f: &mut Frame, app: &App, scroll: usize) {
                 ("v", "View saved batches"),
                 ("m / /", "Open marks query"),
                 ("s", "Look up a student marksheet"),
-                ("t", "Toggle light / dark theme"),
+                ("t", "Switch color theme"),
                 ("q", "Quit"),
             ],
         ),
@@ -133,7 +133,7 @@ fn draw_help_modal(f: &mut Frame, app: &App, scroll: usize) {
         Screen::Consolidated => (
             "Consolidated marks",
             &[
-                ("r / t", "Sort by roll / total"),
+                ("r / t", "Sort by roll / average subject %"),
                 ("f", "Filter by subject"),
                 ("p", "Set passing threshold"),
                 ("e", "Edit profile / grade bands"),
@@ -246,7 +246,109 @@ fn screen_title(app: &App) -> &'static str {
     }
 }
 
+const SIDEBAR_MIN_WIDTH: u16 = 124;
+const SIDEBAR_WIDTH: u16 = 22;
+
+fn draw_sidebar(f: &mut Frame, area: Rect, app: &App) {
+    let block = Block::new()
+        .borders(Borders::RIGHT)
+        .border_style(Style::new().fg(pal().grid_line))
+        .padding(Padding::new(1, 1, 1, 1));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let brand_h = 4u16.min(inner.height);
+    let nav_h = 7u16.min(inner.height.saturating_sub(brand_h));
+    let foot_h = 4u16.min(inner.height.saturating_sub(brand_h + nav_h));
+    let ctx_h = inner.height.saturating_sub(brand_h + nav_h + foot_h);
+    let [brand_rect, nav_rect, ctx_rect, foot_rect] = Layout::vertical([
+        Constraint::Length(brand_h),
+        Constraint::Length(nav_h),
+        Constraint::Length(ctx_h),
+        Constraint::Length(foot_h),
+    ])
+    .areas(inner);
+
+    let brand = vec![
+        Line::from(vec![
+            Span::styled(format!("{} ", icon("🎓", "@")), Style::new().fg(pal().accent_alt)),
+            Span::styled("Marks Entry", Style::new().fg(pal().accent).bold()),
+        ]),
+        Line::styled("VIT Pune", Style::new().fg(pal().muted)),
+        Line::default(),
+    ];
+    f.render_widget(Paragraph::new(brand), brand_rect);
+
+    let active = match app.screen {
+        Screen::Menu => 0,
+        Screen::Setup => 1,
+        Screen::List => 2,
+        Screen::Query => 3,
+        Screen::Student => 4,
+        _ => 2,
+    };
+    let nav = ["Main menu", "New entry", "Saved batches", "Marks query", "Student sheet"];
+    if nav_rect.height > 0 {
+        f.render_widget(
+            Paragraph::new(Line::styled(" NAVIGATION", Style::new().fg(pal().muted).bold())),
+            Rect::new(nav_rect.x, nav_rect.y, nav_rect.width, 1),
+        );
+    }
+    for (i, label) in nav.iter().enumerate() {
+        let row_y = nav_rect.y + 1 + i as u16;
+        if row_y >= nav_rect.bottom() {
+            break;
+        }
+        let rect = Rect::new(nav_rect.x, row_y, nav_rect.width, 1);
+        let is_active = i == active;
+        let row_style = if is_active { Style::new().bg(pal().selection) } else { Style::new() };
+        let fg = if is_active { on(pal().selection) } else { pal().fg };
+        let marker = if is_active { "▸ " } else { "  " };
+        let text = fit_text(&format!(" {marker}{label}"), rect.width as usize);
+        let line = Line::from(Span::styled(text, Style::new().fg(fg).bold())).style(row_style);
+        f.render_widget(Paragraph::new(line), rect);
+        app.register_hit(rect, HitTarget::SidebarNav(i));
+    }
+
+    let mut ctx: Vec<Line> = vec![Line::styled(" WORKSPACE", Style::new().fg(pal().muted).bold())];
+    let w = inner.width as usize;
+    let batch = app
+        .grid
+        .as_ref()
+        .map(|g| g.name.clone())
+        .or_else(|| app.batch_hub.as_ref().map(|h| h.group.name.clone()))
+        .or_else(|| app.consolidated.as_ref().map(|c| c.group.name.clone()));
+    if let Some(name) = batch {
+        ctx.push(Line::styled(fit_text(&name, w), Style::new().fg(pal().accent_alt).bold()));
+    }
+    if let Some(g) = app.grid.as_ref() {
+        if !g.exam_name.trim().is_empty() {
+            ctx.push(Line::styled(fit_text(&g.exam_name, w), Style::new().fg(pal().fg)));
+        }
+    }
+    ctx.push(Line::styled(fit_text(screen_title(app), w), Style::new().fg(pal().muted)));
+    f.render_widget(Paragraph::new(ctx), ctx_rect);
+
+    let footer = vec![
+        Line::styled("─".repeat(w), Style::new().fg(pal().grid_line)),
+        Line::styled(
+            fit_text(current_theme().label(), w),
+            Style::new().fg(pal().accent_alt).bold(),
+        ),
+        Line::styled("t  cycle theme", Style::new().fg(pal().muted)),
+        Line::styled("?  help   :  palette", Style::new().fg(pal().muted)),
+    ];
+    f.render_widget(Paragraph::new(footer), foot_rect);
+}
+
 pub fn draw(f: &mut Frame, app: &mut App) {
+    let bg = pal().bg;
+    if bg != Color::Reset {
+        f.render_widget(Block::new().style(Style::new().bg(bg)), f.area());
+    }
     app.hits.borrow_mut().clear();
     let student_help: &[(&str, &str)] = if app.student_view.typing_lookup {
         &[("Enter", "show marksheet"), ("Esc", "back")]
@@ -266,7 +368,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("↑↓", "select"),
             ("Enter", "open"),
             ("n/v/m/s", "jump"),
-            ("t", "theme"),
+            ("t", "cycle theme"),
             ("?", "help"),
             ("q", "quit"),
         ],
@@ -374,9 +476,22 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Line::styled(msg.clone(), Style::new().fg(if *ok { pal().pass_fg } else { pal().fail_fg }))
     });
     let footer_h = (footer_help.len() + usize::from(status_line.is_some())).clamp(2, 3) as u16;
+    let (sidebar, main_area) = if f.area().width >= SIDEBAR_MIN_WIDTH {
+        let [side, main] = Layout::horizontal([
+            Constraint::Length(SIDEBAR_WIDTH),
+            Constraint::Fill(1),
+        ])
+        .areas(f.area());
+        (Some(side), main)
+    } else {
+        (None, f.area())
+    };
+    if let Some(side) = sidebar {
+        draw_sidebar(f, side, app);
+    }
     let [head, body, foot] =
         Layout::vertical([Constraint::Length(2), Constraint::Min(5), Constraint::Length(footer_h)])
-            .areas(f.area());
+            .areas(main_area);
 
     let subtitle = match app.screen {
         Screen::Menu => "Main menu",
@@ -393,7 +508,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     let top_bar = Paragraph::new(vec![
         Line::from(vec![
-            Span::styled(format!(" {} Marks Entry ", icon("📝", "*")), Style::new().fg(on(pal().accent)).bg(pal().accent).bold()),
+            Span::styled(format!(" {} Marks Entry ", icon("📝", "*")), Style::new().fg(on(pal().selection)).bg(pal().selection).bold()),
             Span::styled(" › ", Style::new().fg(pal().muted)),
             Span::styled(subtitle, Style::new().fg(pal().fg).bold()),
         ])
@@ -435,7 +550,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         match modal {
             Modal::Message(t) => {
                 let area = centered(f.area(), 56, 7);
-                f.render_widget(Clear, area);
+                clear_area(f, area);
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::raw(t.as_str()),
@@ -454,7 +569,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             }
             Modal::Confirm(t, _) => {
                 let area = centered(f.area(), 56, 7);
-                f.render_widget(Clear, area);
+                clear_area(f, area);
                 f.render_widget(
                     Paragraph::new(vec![
                         Line::raw(t.as_str()),
@@ -474,23 +589,23 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             Modal::ExportMenu { title, items, sel } => {
                 let box_h = (items.len() as u16) + 5;
                 let area = centered(f.area(), 60, box_h);
-                f.render_widget(Clear, area);
+                clear_area(f, area);
                 let list_items = items.iter().enumerate().map(|(i, it)| {
                     let selected = i == *sel;
                     ListItem::new(Line::from(vec![
                         Span::raw(" "),
                         Span::styled(
                             format!("[{}]", i + 1),
-                            if selected { Style::new().fg(on(pal().accent)).bold() } else { Style::new().fg(pal().accent_alt).bold() },
+                            if selected { Style::new().fg(on(pal().selection)).bold() } else { Style::new().fg(pal().accent_alt).bold() },
                         ),
                         Span::raw("  "),
                         Span::styled(
                             format!("{:<30}", it.label),
-                            if selected { Style::new().fg(on(pal().accent)).bold() } else { Style::new().fg(pal().fg).bold() },
+                            if selected { Style::new().fg(on(pal().selection)).bold() } else { Style::new().fg(pal().fg).bold() },
                         ),
                         Span::styled(
                             it.desc,
-                            if selected { Style::new().fg(on(pal().accent)) } else { Style::new().fg(pal().muted) },
+                            if selected { Style::new().fg(on(pal().selection)) } else { Style::new().fg(pal().muted) },
                         ),
                     ]))
                 });
@@ -869,7 +984,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             Modal::Help { scroll } => draw_help_modal(f, app, *scroll),
             Modal::AddAssessment { default_students, has_roster, fields, focus, error, .. } => {
                 let area = centered(f.area(), 64, 25);
-                f.render_widget(Clear, area);
+                clear_area(f, area);
                 let outer = Block::bordered()
                     .title(format!(" {} Add Assessment to Batch ", icon("➕", "+")))
                     .border_type(BorderType::Rounded)
@@ -936,7 +1051,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             }
             Modal::AckForm { batch_name, fields, focus, error, .. } => {
                 let area = centered(f.area(), 68, 22);
-                f.render_widget(Clear, area);
+                clear_area(f, area);
                 let outer = Block::bordered()
                     .title(format!(" {} Export FF: 876 Form · {batch_name} ", icon("📄", "#")))
                     .border_type(BorderType::Rounded)
@@ -992,7 +1107,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     ("Neither", "student names only"),
                 ];
                 let area = centered(f.area(), 64, 11);
-                f.render_widget(Clear, area);
+                clear_area(f, area);
                 let outer = Block::bordered()
                     .title(format!(" {} FF: 876 Student Identifiers · {batch_name} ", icon("🪪", "i")))
                     .border_type(BorderType::Rounded)
@@ -1018,7 +1133,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                         Span::styled(
                             format!("[{}]", i + 1),
                             if selected {
-                                Style::new().fg(on(pal().accent)).bold()
+                                Style::new().fg(on(pal().selection)).bold()
                             } else {
                                 Style::new().fg(pal().accent_alt).bold()
                             },
@@ -1027,7 +1142,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                         Span::styled(
                             format!("{:<20}", label),
                             if selected {
-                                Style::new().fg(on(pal().accent)).bold()
+                                Style::new().fg(on(pal().selection)).bold()
                             } else {
                                 Style::new().fg(pal().fg).bold()
                             },
@@ -1035,7 +1150,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                         Span::styled(
                             *desc,
                             if selected {
-                                Style::new().fg(on(pal().accent))
+                                Style::new().fg(on(pal().selection))
                             } else {
                                 Style::new().fg(pal().muted)
                             },
@@ -1069,7 +1184,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             }
             Modal::Ff876Identifiers { batch_name, options, focus, .. } => {
                 let area = centered(f.area(), 64, 14);
-                f.render_widget(Clear, area);
+                clear_area(f, area);
                 let outer = Block::bordered()
                     .title(format!(" 📄 FF: 876 Student Identifiers · {batch_name} "))
                     .border_type(BorderType::Rounded)
@@ -1140,7 +1255,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     ),
                 ];
                 let area = centered(f.area(), 74, 24);
-                f.render_widget(Clear, area);
+                clear_area(f, area);
                 f.render_widget(
                     Paragraph::new(lines).wrap(Wrap { trim: true }).block(
                         Block::bordered()

@@ -272,6 +272,7 @@ pub struct HitArea {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitTarget {
     Menu(usize),
+    SidebarNav(usize),
     BatchRow(usize),
     BatchHubRow(usize),
     QueryRow(usize),

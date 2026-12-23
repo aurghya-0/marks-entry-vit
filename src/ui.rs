@@ -8,8 +8,9 @@ use ratatui::layout::{Alignment, Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Bar, BarChart, BarGroup, Block, BorderType, Cell, Clear, Gauge, List, ListItem, ListState, Padding,
-    Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState, Table, Wrap,
+    Bar, BarChart, BarGroup, Block, BorderType, Borders, Cell, Gauge, List, ListItem,
+    ListState, Padding, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState, Table,
+    Wrap,
 };
 use ratatui::Frame;
 
@@ -28,5 +29,5 @@ mod student;
 #[cfg(test)]
 mod tests;
 
-pub use common::{init_ui, is_light, set_light};
+pub use common::{current_theme, init_ui, next_theme, Theme};
 pub use render::draw;

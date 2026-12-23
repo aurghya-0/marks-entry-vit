@@ -277,31 +277,54 @@ pub fn export_co_attainment_xlsx(
 }
 
 #[derive(Clone, Debug)]
+pub struct ConsolidatedSubjectHeader {
+    pub label: String,
+    pub total_hdr: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConsolidatedCsvSubject {
+    pub total: String,
+    pub status: String,
+    pub grade: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct ConsolidatedCsvRow {
     pub prn: String,
     pub name: String,
     pub roll_number: String,
     pub scores: Vec<String>,
-    pub grand_total: String,
-    pub status: String,
-    /// Letter grade from the configurable grading bands (empty when unknown).
-    pub grade: String,
+    /// Subject-wise totals, status and grade aligned with `subject_headers`.
+    pub subjects: Vec<ConsolidatedCsvSubject>,
     pub section: String,
     pub group_number: String,
     pub project_title: String,
-    /// Grand total split by exam type (empty when not applicable).
-    pub theory_total: String,
-    pub practical_total: String,
+}
+
+fn subject_col_headers(sh: &ConsolidatedSubjectHeader, multi: bool) -> Vec<String> {
+    let suffix = |name: &str, fallback: &str| {
+        if multi {
+            format!("{} {name}", sh.label)
+        } else {
+            fallback.to_string()
+        }
+    };
+    let mut out = vec![sh.total_hdr.clone()];
+    out.push(suffix("Status", "Status"));
+    out.push(suffix("Grade", "Grade"));
+    out
 }
 
 pub fn consolidated_table(
     has_roster: bool,
     assessment_headers: &[String],
+    subject_headers: &[ConsolidatedSubjectHeader],
     rows: &[ConsolidatedCsvRow],
 ) -> ExportTable {
     let has_section = rows.iter().any(|r| !r.section.is_empty());
     let has_group = rows.iter().any(|r| !r.group_number.is_empty());
-    let has_split = rows.iter().any(|r| !r.practical_total.is_empty());
+    let multi = subject_headers.len() > 1;
     let mut headers = if has_roster {
         vec!["PRN".to_string(), "Name".to_string(), "Roll Number".to_string()]
     } else {
@@ -311,17 +334,13 @@ pub fn consolidated_table(
         headers.push("Section".into());
     }
     headers.extend(assessment_headers.iter().cloned());
-    headers.push("Grand Total".into());
-    if has_split {
-        headers.push("Theory".into());
-        headers.push("Practical".into());
+    for sh in subject_headers {
+        headers.extend(subject_col_headers(sh, multi));
     }
-    headers.push("Status".into());
     if has_group {
         headers.push("Group".into());
         headers.push("Project".into());
     }
-    headers.push("Grade".into());
     let rows = rows
         .iter()
         .map(|r| {
@@ -334,17 +353,16 @@ pub fn consolidated_table(
                 rec.push(r.section.clone());
             }
             rec.extend(r.scores.iter().cloned());
-            rec.push(r.grand_total.clone());
-            if has_split {
-                rec.push(r.theory_total.clone());
-                rec.push(r.practical_total.clone());
+            for i in 0..subject_headers.len() {
+                let sub = r.subjects.get(i);
+                rec.push(sub.map(|s| s.total.clone()).unwrap_or_default());
+                rec.push(sub.map(|s| s.status.clone()).unwrap_or_default());
+                rec.push(sub.map(|s| s.grade.clone()).unwrap_or_default());
             }
-            rec.push(r.status.clone());
             if has_group {
                 rec.push(r.group_number.clone());
                 rec.push(r.project_title.clone());
             }
-            rec.push(r.grade.clone());
             rec
         })
         .collect();
@@ -356,20 +374,22 @@ pub fn export_consolidated_csv(
     _group_id: i64,
     has_roster: bool,
     assessment_headers: &[String],
+    subject_headers: &[ConsolidatedSubjectHeader],
     rows: &[ConsolidatedCsvRow],
 ) -> Result<String, Box<dyn Error>> {
     let filename = format!("{}_consolidated.csv", safe_filename(batch_name));
     let path = batch_export_path(batch_name, "consolidated", &filename)?;
-    export_consolidated_csv_to(&path, has_roster, assessment_headers, rows)
+    export_consolidated_csv_to(&path, has_roster, assessment_headers, subject_headers, rows)
 }
 
 pub fn export_consolidated_csv_to(
     path: &str,
     has_roster: bool,
     assessment_headers: &[String],
+    subject_headers: &[ConsolidatedSubjectHeader],
     rows: &[ConsolidatedCsvRow],
 ) -> Result<String, Box<dyn Error>> {
-    let table = consolidated_table(has_roster, assessment_headers, rows);
+    let table = consolidated_table(has_roster, assessment_headers, subject_headers, rows);
     write_table_csv(path, &table)
 }
 
@@ -378,11 +398,12 @@ pub fn export_consolidated_json(
     _group_id: i64,
     has_roster: bool,
     assessment_headers: &[String],
+    subject_headers: &[ConsolidatedSubjectHeader],
     rows: &[ConsolidatedCsvRow],
 ) -> Result<String, Box<dyn Error>> {
     let filename = format!("{}_consolidated.json", safe_filename(batch_name));
     let path = batch_export_path(batch_name, "consolidated", &filename)?;
-    let table = consolidated_table(has_roster, assessment_headers, rows);
+    let table = consolidated_table(has_roster, assessment_headers, subject_headers, rows);
     write_table_json(&path, &table.headers, &table.rows)
 }
 
@@ -391,11 +412,12 @@ pub fn export_consolidated_xlsx(
     _group_id: i64,
     has_roster: bool,
     assessment_headers: &[String],
+    subject_headers: &[ConsolidatedSubjectHeader],
     rows: &[ConsolidatedCsvRow],
 ) -> Result<String, Box<dyn Error>> {
     let filename = format!("{}_consolidated.xlsx", safe_filename(batch_name));
     let path = batch_export_path(batch_name, "consolidated", &filename)?;
-    let table = consolidated_table(has_roster, assessment_headers, rows);
+    let table = consolidated_table(has_roster, assessment_headers, subject_headers, rows);
     write_table_xlsx(&path, "Consolidated", &table.headers, &table.rows)
 }
 

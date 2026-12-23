@@ -531,13 +531,13 @@ pub fn export_consolidated_typst(
     _group_id: i64,
     has_roster: bool,
     assessment_headers: &[String],
-    grand_hdr: &str,
+    subject_headers: &[ConsolidatedSubjectHeader],
     rows: &[ConsolidatedCsvRow],
     subtitle: &str,
 ) -> Result<String, Box<dyn Error>> {
     let filename = format!("{}_consolidated.typ", safe_filename(batch_name));
     let path = batch_export_path(batch_name, "consolidated", &filename)?;
-    export_consolidated_typst_to(&path, batch_name, has_roster, assessment_headers, grand_hdr, rows, subtitle)
+    export_consolidated_typst_to(&path, batch_name, has_roster, assessment_headers, subject_headers, rows, subtitle)
 }
 
 pub fn export_consolidated_typst_to(
@@ -545,7 +545,7 @@ pub fn export_consolidated_typst_to(
     batch_name: &str,
     has_roster: bool,
     assessment_headers: &[String],
-    grand_hdr: &str,
+    subject_headers: &[ConsolidatedSubjectHeader],
     rows: &[ConsolidatedCsvRow],
     subtitle: &str,
 ) -> Result<String, Box<dyn Error>> {
@@ -572,21 +572,25 @@ pub fn export_consolidated_typst_to(
         widths.push("auto");
         aligns.push(TypstAlign::Right);
     }
-    let has_split = rows.iter().any(|r| !r.practical_total.is_empty());
-    headers.push(grand_hdr.to_string());
-    widths.push("auto");
-    aligns.push(TypstAlign::Right);
-    if has_split {
-        headers.extend(["Theory".into(), "Practical".into()]);
-        widths.extend(["auto", "auto"]);
-        aligns.extend([TypstAlign::Right, TypstAlign::Right]);
+    let multi = subject_headers.len() > 1;
+    for sh in subject_headers {
+        let suffix = |name: &str, fallback: &str| {
+            if multi {
+                format!("{} {name}", sh.label)
+            } else {
+                fallback.to_string()
+            }
+        };
+        headers.push(sh.total_hdr.clone());
+        widths.push("auto");
+        aligns.push(TypstAlign::Right);
+        headers.push(suffix("Status", "Status"));
+        widths.push("auto");
+        aligns.push(TypstAlign::Center);
+        headers.push(suffix("Grade", "Grade"));
+        widths.push("auto");
+        aligns.push(TypstAlign::Center);
     }
-    headers.push("Status".into());
-    widths.push("auto");
-    aligns.push(TypstAlign::Center);
-    headers.push("Grade".into());
-    widths.push("auto");
-    aligns.push(TypstAlign::Center);
     if has_group {
         headers.extend(["Group".into(), "Project".into()]);
         widths.extend(["auto", "1fr"]);
@@ -621,35 +625,30 @@ pub fn export_consolidated_typst_to(
                     cells.push(TypstCell::plain(s));
                 }
             }
-            let st_tone = match r.status.as_str() {
-                "Absent" => TypstTone::Absent,
-                "Below Pass" => TypstTone::Fail,
-                "Pass" => TypstTone::Pass,
-                "Pending" => TypstTone::Muted,
-                _ => TypstTone::Bold,
-            };
-            let gt_disp = if r.grand_total.is_empty() { "—" } else { &r.grand_total };
-            cells.push(TypstCell::styled(gt_disp, st_tone));
-            if has_split {
+            for (si, _sh) in subject_headers.iter().enumerate() {
+                let sub = r.subjects.get(si);
+                let status = sub.map(|s| s.status.as_str()).unwrap_or("");
+                let st_tone = match status {
+                    "Absent" => TypstTone::Absent,
+                    "Below Pass" => TypstTone::Fail,
+                    "Pass" => TypstTone::Pass,
+                    "Pending" => TypstTone::Muted,
+                    _ => TypstTone::Bold,
+                };
+                let total = sub.map(|s| s.total.as_str()).unwrap_or("");
+                cells.push(TypstCell::styled(if total.is_empty() { "—" } else { total }, st_tone));
+                cells.push(TypstCell::styled(if status.is_empty() { "—" } else { status }, st_tone));
+                let grade = sub.map(|s| s.grade.as_str()).unwrap_or("");
+                let grade_tone = match grade {
+                    "" => TypstTone::Muted,
+                    "F" => TypstTone::Fail,
+                    _ => TypstTone::Pass,
+                };
                 cells.push(TypstCell::styled(
-                    if r.theory_total.is_empty() { "—" } else { &r.theory_total },
-                    TypstTone::Bold,
-                ));
-                cells.push(TypstCell::styled(
-                    if r.practical_total.is_empty() { "—" } else { &r.practical_total },
-                    TypstTone::Bold,
+                    if grade.is_empty() { "—" } else { grade },
+                    grade_tone,
                 ));
             }
-            cells.push(TypstCell::styled(&r.status, st_tone));
-            let grade_tone = match r.grade.as_str() {
-                "" => TypstTone::Muted,
-                "F" => TypstTone::Fail,
-                _ => TypstTone::Pass,
-            };
-            cells.push(TypstCell::styled(
-                if r.grade.is_empty() { "—" } else { &r.grade },
-                grade_tone,
-            ));
             if has_group {
                 cells.push(TypstCell::styled(
                     if r.group_number.is_empty() { "—" } else { &r.group_number },

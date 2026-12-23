@@ -158,7 +158,7 @@ fn from_consolidated(cs: &ConsolidatedState) -> StatsData {
         } else if !r.has_any {
             pending += 1;
         } else {
-            scores.push(r.grand_total);
+            scores.push(cs.combined_total(ri));
             if cs.is_below_pass(ri) {
                 fail += 1;
             }
@@ -188,7 +188,7 @@ fn from_consolidated(cs: &ConsolidatedState) -> StatsData {
         pending,
         fail,
         cs.group.pass_marks,
-        cs.grand_max(),
+        cs.combined_max(),
         "Per-assessment averages",
         series,
     )

@@ -13,10 +13,9 @@ impl App {
             KeyCode::Char('m' | '/') => self.menu_sel = 2,
             KeyCode::Char('s') => self.menu_sel = 3,
             KeyCode::Char('t') => {
-                let light = !crate::ui::is_light();
-                crate::ui::set_light(light);
-                let _ = db::set_setting(&self.conn, "theme", if light { "light" } else { "dark" });
-                self.set_status(format!("Theme: {}.", if light { "light" } else { "dark" }), true);
+                let theme = crate::ui::next_theme();
+                let _ = db::set_setting(&self.conn, "theme", theme.name());
+                self.set_status(format!("Theme: {}.", theme.label()), true);
             }
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Enter => match self.menu_sel {

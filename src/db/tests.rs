@@ -213,26 +213,41 @@ use super::*;
             out.to_str().unwrap(),
             true,
             &["Mid Sem (/20)".into(), "Practicals (/20)".into()],
+            &[
+                ConsolidatedSubjectHeader { label: "CS".into(), total_hdr: "CS (/20)".into() },
+                ConsolidatedSubjectHeader { label: "DS".into(), total_hdr: "DS (/20)".into() },
+            ],
             &[ConsolidatedCsvRow {
                 prn: "231001".into(),
                 name: "Aarav".into(),
                 roll_number: "101".into(),
                 scores: vec!["16".into(), "18".into()],
-                grand_total: "34".into(),
-                status: "Pass".into(),
-                grade: String::new(),
+                subjects: vec![
+                    ConsolidatedCsvSubject {
+                        total: "16".into(),
+                        status: "Pass".into(),
+                        grade: "A".into(),
+                        ..Default::default()
+                    },
+                    ConsolidatedCsvSubject {
+                        total: "18".into(),
+                        status: "Pass".into(),
+                        grade: "A+".into(),
+                        ..Default::default()
+                    },
+                ],
                 section: String::new(),
                 group_number: String::new(),
                 project_title: String::new(),
-                theory_total: String::new(),
-                practical_total: String::new(),
             }],
         )
         .unwrap();
         let txt = std::fs::read_to_string(&out).unwrap();
         let _ = std::fs::remove_file(&out);
-        assert!(txt.contains("PRN,Name,Roll Number,Mid Sem (/20),Practicals (/20),Grand Total,Status"));
-        assert!(txt.contains("231001,Aarav,101,16,18,34,Pass"));
+        assert!(txt.contains(
+            "PRN,Name,Roll Number,Mid Sem (/20),Practicals (/20),CS (/20),CS Status,CS Grade,DS (/20),DS Status,DS Grade"
+        ));
+        assert!(txt.contains("231001,Aarav,101,16,18,16,Pass,A,18,Pass,A+"));
     }
 
     #[test]
@@ -289,20 +304,20 @@ use super::*;
             "CSDS-A",
             true,
             &["Mid Sem (/20)".into()],
-            "Grand (/20)",
+            &[ConsolidatedSubjectHeader { label: "CS".into(), total_hdr: "CS (/20)".into() }],
             &[ConsolidatedCsvRow {
                 prn: "231001".into(),
                 name: "Aarav".into(),
                 roll_number: "101".into(),
                 scores: vec!["15".into()],
-                grand_total: "15".into(),
-                status: "Pass".into(),
-                grade: String::new(),
+                subjects: vec![ConsolidatedCsvSubject {
+                    total: "15".into(),
+                    status: "Pass".into(),
+                    ..Default::default()
+                }],
                 section: String::new(),
                 group_number: String::new(),
                 project_title: String::new(),
-                theory_total: String::new(),
-                practical_total: String::new(),
             }],
             "Students: 1",
         )
@@ -407,26 +422,29 @@ use super::*;
             out.to_str().unwrap(),
             true,
             &["Mid Sem (/20)".into()],
+            &[ConsolidatedSubjectHeader { label: "Mid".into(), total_hdr: "Mid (/20)".into() }],
             &[ConsolidatedCsvRow {
                 prn: "231001".into(),
                 name: "Aarav".into(),
                 roll_number: "101".into(),
                 scores: vec!["16".into()],
-                grand_total: "21".into(),
-                status: "Pass".into(),
-                grade: String::new(),
+                subjects: vec![ConsolidatedCsvSubject {
+                    total: "21".into(),
+                    status: "Pass".into(),
+                    ..Default::default()
+                }],
                 section: "S1".into(),
                 group_number: "G1".into(),
                 project_title: "Capstone".into(),
-                theory_total: "16".into(),
-                practical_total: "5".into(),
             }],
         )
         .unwrap();
         let txt = std::fs::read_to_string(&out).unwrap();
         let _ = std::fs::remove_file(&out);
-        assert!(txt.contains("PRN,Name,Roll Number,Section,Mid Sem (/20),Grand Total,Theory,Practical,Status,Group,Project,Grade"));
-        assert!(txt.contains("231001,Aarav,101,S1,16,21,16,5,Pass,G1,Capstone"));
+        assert!(txt.contains(
+            "PRN,Name,Roll Number,Section,Mid Sem (/20),Mid (/20),Status,Grade,Group,Project"
+        ));
+        assert!(txt.contains("231001,Aarav,101,S1,16,21,Pass,,G1,Capstone"));
     }
 
     #[test]

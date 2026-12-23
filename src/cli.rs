@@ -2,6 +2,7 @@
 
 use crate::app::{App, AttainMode, Screen};
 use crate::db;
+use crate::ui::Theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rusqlite::Connection;
 
@@ -30,7 +31,8 @@ Commands:
 
 Options:
   --db <path>       Use a different database file
-  --theme <theme>   Force the UI theme for this run: light or dark
+  --theme <theme>   Force the UI theme: dark (VIT Blue & White, default), light
+                     (VIT Light), ocean, violet, paper or matrix (green)
   --format <fmt>    Export format: csv (default), typst, json or xlsx
   --json            Print machine-readable JSON (query)
   -h, --help        Show this help
@@ -45,14 +47,8 @@ Examples:
   marks-entry-vit export CSDS-A --format xlsx
   marks-entry-vit import roster CSDS-A students.csv
   marks-entry-vit query 23BCE --json
-  marks-entry-vit --theme light list
+  marks-entry-vit --theme ocean list
 ";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Theme {
-    Light,
-    Dark,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Invocation {
@@ -101,7 +97,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         } else if let Some(v) = arg.strip_prefix("--db=") {
             db = Some(v.to_string());
         } else if arg == "--theme" {
-            theme = Some(parse_theme(it.next().ok_or("--theme needs light or dark")?)?);
+            theme = Some(parse_theme(it.next().ok_or("--theme needs a theme name")?)?);
         } else if let Some(v) = arg.strip_prefix("--theme=") {
             theme = Some(parse_theme(v)?);
         } else if arg == "--json" {
@@ -124,11 +120,10 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
 }
 
 fn parse_theme(v: &str) -> Result<Theme, String> {
-    match v.trim().to_ascii_lowercase().as_str() {
-        "light" => Ok(Theme::Light),
-        "dark" => Ok(Theme::Dark),
-        other => Err(format!("unknown theme \"{other}\" (use light or dark)")),
-    }
+    Theme::parse(v).ok_or_else(|| {
+        let names: Vec<&str> = Theme::ALL.iter().map(|t| t.name()).collect();
+        format!("unknown theme \"{}\" (use {})", v.trim(), names.join(", "))
+    })
 }
 
 fn parse_command(words: &[String]) -> Result<Cli, String> {
@@ -344,17 +339,20 @@ pub fn run_export(
     let payload = cs.export_payload();
     let res = match fmt {
         crate::app::ExportFormat::Csv => db::export_consolidated_csv(
-            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.rows,
+            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.subject_headers,
+            &payload.rows,
         ),
         crate::app::ExportFormat::Typst => db::export_consolidated_typst(
-            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.grand_hdr,
+            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.subject_headers,
             &payload.rows, &payload.subtitle,
         ),
         crate::app::ExportFormat::Json => db::export_consolidated_json(
-            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.rows,
+            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.subject_headers,
+            &payload.rows,
         ),
         crate::app::ExportFormat::Xlsx => db::export_consolidated_xlsx(
-            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.rows,
+            &cs.group.name, cs.group.id, cs.has_roster, &payload.headers, &payload.subject_headers,
+            &payload.rows,
         ),
     };
     written.push(res.map_err(|e| e.to_string())?);
@@ -457,6 +455,18 @@ mod tests {
         assert_eq!(inv.command, Cli::Menu);
         assert_eq!(inv.theme, Some(Theme::Dark));
         assert_eq!(inv.db.as_deref(), Some("custom.db"));
+
+        for (name, theme) in [
+            ("vit", Theme::Dark),
+            ("vit-light", Theme::Light),
+            ("ocean", Theme::Ocean),
+            ("violet", Theme::Violet),
+            ("paper", Theme::Paper),
+            ("matrix", Theme::Matrix),
+        ] {
+            let inv = parse_args(&["--theme", name]).unwrap();
+            assert_eq!(inv.theme, Some(theme));
+        }
 
         let inv = parse_args(&["--json", "--format", "xlsx", "query", "101"]).unwrap();
         assert_eq!(inv.command, Cli::Query(Some("101".into())));

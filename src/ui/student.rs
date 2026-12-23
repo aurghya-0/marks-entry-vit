@@ -89,7 +89,7 @@ pub(super) fn draw_student(f: &mut Frame, area: Rect, app: &App) {
     } else if rec.is_passed() {
         (format!(" {} PASS ", icon("✅", "+")), Style::new().fg(on(pal().pass_fg)).bg(pal().pass_fg).bold())
     } else if rec.has_marks {
-        (format!(" {} MARKED ", icon("📝", "*")), Style::new().fg(on(pal().accent)).bg(pal().accent).bold())
+        (format!(" {} MARKED ", icon("📝", "*")), Style::new().fg(on(pal().selection)).bg(pal().selection).bold())
     } else {
         (format!(" {} PENDING ", icon("⏳", ".")), Style::new().fg(on(pal().muted)).bg(pal().muted).bold())
     };

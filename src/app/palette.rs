@@ -71,7 +71,7 @@ impl App {
                 add("View saved batches", "open the batch list", &[(Char('v'), none)]);
                 add("Marks query", "search across marks", &[(Char('m'), none)]);
                 add("Student marksheet", "look up one student", &[(Char('s'), none)]);
-                add("Toggle theme", "light / dark", &[(Char('t'), none)]);
+                add("Next theme", "cycle color themes", &[(Char('t'), none)]);
                 add("Quit", "exit the app", &[(Char('q'), none)]);
             }
             Screen::List => {
@@ -119,7 +119,7 @@ impl App {
             }
             Screen::Consolidated => {
                 add("Sort by roll", "", &[(Char('r'), none)]);
-                add("Sort by total", "", &[(Char('t'), none)]);
+                add("Sort by total (average subject %)", "", &[(Char('t'), none)]);
                 add("Filter by subject", "", &[(Char('f'), none)]);
                 add("Pass threshold", "", &[(Char('p'), none)]);
                 add("CO attainment", "", &[(Char('a'), none)]);

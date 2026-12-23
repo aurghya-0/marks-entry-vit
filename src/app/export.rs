@@ -10,6 +10,7 @@ impl App {
                 cs.group.id,
                 cs.has_roster,
                 &payload.headers,
+                &payload.subject_headers,
                 &payload.rows,
             ),
             ExportFormat::Typst => db::export_consolidated_typst(
@@ -17,7 +18,7 @@ impl App {
                 cs.group.id,
                 cs.has_roster,
                 &payload.headers,
-                &payload.grand_hdr,
+                &payload.subject_headers,
                 &payload.rows,
                 &payload.subtitle,
             ),
@@ -26,6 +27,7 @@ impl App {
                 cs.group.id,
                 cs.has_roster,
                 &payload.headers,
+                &payload.subject_headers,
                 &payload.rows,
             ),
             ExportFormat::Xlsx => db::export_consolidated_xlsx(
@@ -33,6 +35,7 @@ impl App {
                 cs.group.id,
                 cs.has_roster,
                 &payload.headers,
+                &payload.subject_headers,
                 &payload.rows,
             ),
         };

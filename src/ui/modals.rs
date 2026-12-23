@@ -13,7 +13,7 @@ pub(super) fn draw_manager_list(
     let entry_len = entries.len();
     let box_h = (entry_len.max(1) as u16 + 6).min(f.area().height);
     let area = centered(f.area(), 64, box_h);
-    f.render_widget(Clear, area);
+    clear_area(f, area);
     let outer = Block::bordered()
         .title(title.to_string())
         .border_type(BorderType::Rounded)
@@ -67,7 +67,7 @@ pub(super) fn draw_fields_modal(
 ) {
     let h = labels.len() as u16 * 3 + 5;
     let area = centered(f.area(), 64, h);
-    f.render_widget(Clear, area);
+    clear_area(f, area);
     let outer = Block::bordered()
         .title(title.to_string())
         .border_type(BorderType::Rounded)
@@ -108,7 +108,7 @@ pub(super) fn draw_input_modal(
     keys_hint: &str,
 ) {
     let area = centered(f.area(), 64, 11);
-    f.render_widget(Clear, area);
+    clear_area(f, area);
     let second = match err {
         Some(msg) => Line::from(vec![
             Span::styled(" ⚠ ", Style::new().fg(pal().fail_fg).bold()),
@@ -153,7 +153,7 @@ pub(super) fn draw_per_q_modal(
     let vis = (f.area().height.saturating_sub(11) as usize).clamp(3, 10).min(fields.len().max(1));
     let box_h = (vis as u16) + 7;
     let area = centered(f.area(), 68, box_h);
-    f.render_widget(Clear, area);
+    clear_area(f, area);
 
     let start = if focus >= vis { focus + 1 - vis } else { 0 };
     let end = (start + vis).min(fields.len());
@@ -211,14 +211,14 @@ pub(super) fn draw_exam_settings(f: &mut Frame, s: &ExamSettingsState) {
     let vis = (f.area().height.saturating_sub(14) as usize).clamp(3, 8);
     let box_h = (vis as u16) + 10;
     let area = centered(f.area(), 72, box_h);
-    f.render_widget(Clear, area);
+    clear_area(f, area);
 
     let tabs = ["Max marks", "Weight", "Pass", "CO map"];
     let mut tab_spans = Vec::new();
     for (i, t) in tabs.iter().enumerate() {
         let active = i == s.tab;
         let style = if active {
-            Style::new().fg(on(pal().accent)).bg(pal().accent).bold()
+            Style::new().fg(on(pal().selection)).bg(pal().selection).bold()
         } else {
             Style::new().fg(pal().muted)
         };
@@ -338,7 +338,7 @@ pub(super) fn draw_palette(
 ) {
     let rows = filtered.len().min(10) as u16;
     let area = centered(f.area(), 66, rows + 6);
-    f.render_widget(Clear, area);
+    clear_area(f, area);
     let outer = Block::bordered()
         .title(format!(" {} Commands ", icon("⌘", ">")))
         .border_type(BorderType::Rounded)

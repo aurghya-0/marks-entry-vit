@@ -125,8 +125,7 @@ fn main() {
 
     let saved_theme = db::get_setting(&conn, "theme");
     let theme = match invocation.theme {
-        Some(cli::Theme::Light) => Some("light".to_string()),
-        Some(cli::Theme::Dark) => Some("dark".to_string()),
+        Some(t) => Some(t.name().to_string()),
         None => saved_theme,
     };
     let mut app = app::App::new(conn);

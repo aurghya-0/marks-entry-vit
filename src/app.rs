@@ -499,6 +499,33 @@ impl App {
         }
     }
 
+    pub(super) fn sidebar_nav(&mut self, idx: usize) {
+        if self.screen == Screen::Entry {
+            if let Some(g) = self.grid.as_mut() {
+                g.flush_cell_edit();
+            }
+            self.commit_current();
+        }
+        self.modal = None;
+        self.details = None;
+        match idx {
+            0 => self.open_menu(),
+            1 => self.start_setup(),
+            2 => self.open_list(),
+            3 => {
+                let return_to = match self.screen {
+                    Screen::List | Screen::Batch | Screen::View | Screen::Consolidated | Screen::Menu => {
+                        self.screen
+                    }
+                    _ => Screen::Menu,
+                };
+                self.open_query(None, return_to);
+            }
+            4 => self.open_student_lookup(),
+            _ => {}
+        }
+    }
+
     fn click_at(&mut self, x: u16, y: u16) {
         let pos = (x, y).into();
         if self.modal.is_some() {
@@ -512,6 +539,17 @@ impl App {
             if let Some(HitTarget::ModalRow(idx)) = target {
                 self.click_modal_row(idx);
             }
+            return;
+        }
+        let sidebar_idx = {
+            let hits = self.hits.borrow();
+            hits.iter().rev().find(|h| h.rect.contains(pos)).and_then(|h| match h.target {
+                HitTarget::SidebarNav(i) => Some(i),
+                _ => None,
+            })
+        };
+        if let Some(idx) = sidebar_idx {
+            self.sidebar_nav(idx);
             return;
         }
         if !matches!(self.screen, Screen::View | Screen::Entry) {

@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "marks-entry-vit"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "csv",
  "ratatui",

@@ -1,15 +1,87 @@
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use std::sync::atomic::{AtomicBool, Ordering};
+use ratatui::widgets::{Block, Clear};
+use ratatui::Frame;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+/// Color themes selectable from the UI, CLI and `MARKS_THEME`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Theme {
+    Dark,
+    Light,
+    Ocean,
+    Violet,
+    Paper,
+    Matrix,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 6] = [
+        Theme::Dark,
+        Theme::Light,
+        Theme::Ocean,
+        Theme::Violet,
+        Theme::Paper,
+        Theme::Matrix,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Theme::Dark => "dark",
+            Theme::Light => "light",
+            Theme::Ocean => "ocean",
+            Theme::Violet => "violet",
+            Theme::Paper => "paper",
+            Theme::Matrix => "matrix",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Theme::Dark => "VIT Blue & White",
+            Theme::Light => "VIT Light",
+            Theme::Ocean => "Ocean",
+            Theme::Violet => "Violet",
+            Theme::Paper => "Paper",
+            Theme::Matrix => "Matrix Green",
+        }
+    }
+
+    /// Parses a theme name; `vit` / `vit-light` are friendly aliases for the pair.
+    pub fn parse(raw: &str) -> Option<Theme> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "dark" | "vit" => Some(Theme::Dark),
+            "light" | "vit-light" => Some(Theme::Light),
+            "ocean" | "teal" => Some(Theme::Ocean),
+            "violet" => Some(Theme::Violet),
+            "paper" | "sepia" => Some(Theme::Paper),
+            "matrix" | "green" => Some(Theme::Matrix),
+            _ => None,
+        }
+    }
+
+    pub fn next(self) -> Theme {
+        let all = Self::ALL;
+        let i = all.iter().position(|&t| t == self).unwrap_or(0);
+        all[(i + 1) % all.len()]
+    }
+
+    fn from_u8(v: u8) -> Theme {
+        Self::ALL.get(v as usize).copied().unwrap_or(Theme::Dark)
+    }
+}
 
 /// Colors used across the UI. Variants are provided so the app reads well on
 /// dark, light and monochrome terminals; the active one is picked at startup.
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
+    pub bg: Color,
     pub accent: Color,
     pub accent_alt: Color,
     pub edit_accent: Color,
+    pub selection: Color,
     pub grid_line: Color,
     pub hdr_bg: Color,
     pub sel_row_bg: Color,
@@ -20,10 +92,64 @@ pub(super) struct Palette {
     pub fg: Color,
 }
 
-const DARK: Palette = Palette {
+/// Default dark theme: VIT Pune blue and white.
+const VIT_DARK: Palette = Palette {
+    bg: Color::Rgb(0, 0, 0),
+    accent: Color::Rgb(70, 130, 246),
+    accent_alt: Color::Rgb(226, 238, 255),
+    edit_accent: Color::Rgb(147, 197, 253),
+    selection: Color::Rgb(37, 99, 235),
+    grid_line: Color::Rgb(58, 76, 104),
+    hdr_bg: Color::Rgb(18, 32, 54),
+    sel_row_bg: Color::Rgb(28, 54, 92),
+    pass_fg: Color::Rgb(110, 231, 160),
+    fail_fg: Color::Rgb(255, 120, 130),
+    absent_fg: Color::Rgb(253, 216, 90),
+    muted: Color::Rgb(142, 160, 186),
+    fg: Color::Rgb(243, 248, 255),
+};
+
+/// Default light theme: VIT blue on white.
+const VIT_LIGHT: Palette = Palette {
+    bg: Color::Reset,
+    accent: Color::Rgb(0, 71, 171),
+    accent_alt: Color::Rgb(0, 112, 192),
+    edit_accent: Color::Rgb(0, 112, 192),
+    selection: Color::Rgb(0, 71, 171),
+    grid_line: Color::Rgb(188, 202, 222),
+    hdr_bg: Color::Rgb(232, 241, 252),
+    sel_row_bg: Color::Rgb(210, 228, 248),
+    pass_fg: Color::Rgb(20, 120, 55),
+    fail_fg: Color::Rgb(185, 30, 45),
+    absent_fg: Color::Rgb(150, 95, 0),
+    muted: Color::Rgb(94, 108, 130),
+    fg: Color::Reset,
+};
+
+/// Cool teal/azure dark theme.
+const OCEAN: Palette = Palette {
+    bg: Color::Rgb(0, 0, 0),
+    accent: Color::Rgb(56, 189, 248),
+    accent_alt: Color::Rgb(94, 234, 212),
+    edit_accent: Color::Rgb(103, 232, 249),
+    selection: Color::Rgb(14, 116, 144),
+    grid_line: Color::Rgb(55, 85, 105),
+    hdr_bg: Color::Rgb(14, 40, 54),
+    sel_row_bg: Color::Rgb(22, 60, 78),
+    pass_fg: Color::Rgb(74, 222, 128),
+    fail_fg: Color::Rgb(251, 113, 133),
+    absent_fg: Color::Rgb(250, 204, 21),
+    muted: Color::Rgb(125, 155, 170),
+    fg: Color::Reset,
+};
+
+/// The original lavender and gold dark theme.
+const VIOLET: Palette = Palette {
+    bg: Color::Rgb(0, 0, 0),
     accent: Color::Rgb(175, 160, 250),
     accent_alt: Color::Rgb(235, 195, 110),
     edit_accent: Color::Rgb(240, 180, 90),
+    selection: Color::Rgb(104, 82, 204),
     grid_line: Color::Rgb(72, 76, 94),
     hdr_bg: Color::Rgb(34, 36, 45),
     sel_row_bg: Color::Rgb(44, 46, 60),
@@ -34,25 +160,47 @@ const DARK: Palette = Palette {
     fg: Color::Reset,
 };
 
-const LIGHT: Palette = Palette {
-    accent: Color::Rgb(95, 70, 185),
-    accent_alt: Color::Rgb(150, 100, 0),
-    edit_accent: Color::Rgb(160, 100, 0),
-    grid_line: Color::Rgb(185, 187, 197),
-    hdr_bg: Color::Rgb(232, 232, 238),
-    sel_row_bg: Color::Rgb(226, 224, 244),
-    pass_fg: Color::Rgb(20, 120, 55),
-    fail_fg: Color::Rgb(185, 30, 45),
+/// Warm paper/sepia light theme.
+const PAPER: Palette = Palette {
+    bg: Color::Reset,
+    accent: Color::Rgb(128, 74, 20),
+    accent_alt: Color::Rgb(176, 96, 20),
+    edit_accent: Color::Rgb(176, 96, 20),
+    selection: Color::Rgb(128, 74, 20),
+    grid_line: Color::Rgb(190, 178, 158),
+    hdr_bg: Color::Rgb(238, 228, 208),
+    sel_row_bg: Color::Rgb(226, 214, 190),
+    pass_fg: Color::Rgb(22, 110, 60),
+    fail_fg: Color::Rgb(170, 40, 30),
     absent_fg: Color::Rgb(150, 95, 0),
-    muted: Color::Rgb(100, 102, 118),
+    muted: Color::Rgb(115, 102, 86),
     fg: Color::Reset,
+};
+
+/// Fun "code rain" green-on-black theme.
+const MATRIX: Palette = Palette {
+    bg: Color::Rgb(0, 0, 0),
+    accent: Color::Rgb(0, 255, 70),
+    accent_alt: Color::Rgb(180, 255, 180),
+    edit_accent: Color::Rgb(120, 255, 120),
+    selection: Color::Rgb(0, 95, 35),
+    grid_line: Color::Rgb(0, 95, 40),
+    hdr_bg: Color::Rgb(0, 22, 8),
+    sel_row_bg: Color::Rgb(0, 45, 16),
+    pass_fg: Color::Rgb(0, 255, 90),
+    fail_fg: Color::Rgb(255, 90, 90),
+    absent_fg: Color::Rgb(255, 230, 80),
+    muted: Color::Rgb(0, 170, 70),
+    fg: Color::Rgb(185, 255, 185),
 };
 
 /// NO_COLOR: no colors at all, structure is carried by modifiers.
 const MONO: Palette = Palette {
+    bg: Color::Reset,
     accent: Color::Reset,
     accent_alt: Color::Reset,
     edit_accent: Color::Reset,
+    selection: Color::Reset,
     grid_line: Color::Reset,
     hdr_bg: Color::Reset,
     sel_row_bg: Color::Reset,
@@ -63,31 +211,42 @@ const MONO: Palette = Palette {
     fg: Color::Reset,
 };
 
-static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
+static ACTIVE_THEME: AtomicU8 = AtomicU8::new(Theme::Dark as u8);
 static MONO_MODE: AtomicBool = AtomicBool::new(false);
 static ASCII_MODE: AtomicBool = AtomicBool::new(false);
 
-/// The active palette (dark unless the terminal was detected as light).
+pub fn current_theme() -> Theme {
+    Theme::from_u8(ACTIVE_THEME.load(Ordering::Relaxed))
+}
+
+pub fn set_theme(theme: Theme) {
+    ACTIVE_THEME.store(theme as u8, Ordering::Relaxed);
+}
+
+pub fn next_theme() -> Theme {
+    let theme = current_theme().next();
+    set_theme(theme);
+    theme
+}
+
+/// The active palette.
 pub(super) fn pal() -> Palette {
     if MONO_MODE.load(Ordering::Relaxed) {
         MONO
-    } else if LIGHT_MODE.load(Ordering::Relaxed) {
-        LIGHT
     } else {
-        DARK
+        match current_theme() {
+            Theme::Dark => VIT_DARK,
+            Theme::Light => VIT_LIGHT,
+            Theme::Ocean => OCEAN,
+            Theme::Violet => VIOLET,
+            Theme::Paper => PAPER,
+            Theme::Matrix => MATRIX,
+        }
     }
 }
 
 pub(super) fn mono() -> bool {
     MONO_MODE.load(Ordering::Relaxed)
-}
-
-pub fn is_light() -> bool {
-    LIGHT_MODE.load(Ordering::Relaxed)
-}
-
-pub fn set_light(light: bool) {
-    LIGHT_MODE.store(light, Ordering::Relaxed);
 }
 
 /// Black or white, whichever reads better on top of `bg`.
@@ -105,6 +264,15 @@ pub(super) fn on(bg: Color) -> Color {
     }
 }
 
+/// Clears a modal area back to the active theme background.
+pub(super) fn clear_area(f: &mut Frame, area: Rect) {
+    f.render_widget(Clear, area);
+    let bg = pal().bg;
+    if bg != Color::Reset {
+        f.render_widget(Block::new().style(Style::new().bg(bg)), area);
+    }
+}
+
 /// Style for the selected row of a table.
 pub(super) fn sel_row() -> Style {
     if mono() {
@@ -116,7 +284,7 @@ pub(super) fn sel_row() -> Style {
 
 /// Strong highlight used for the focused chip/cell.
 pub(super) fn hl() -> Style {
-    hl_on(pal().accent)
+    hl_on(pal().selection)
 }
 
 /// Strong highlight on top of `bg`.
@@ -151,12 +319,11 @@ pub(super) fn bar_empty() -> &'static str {
 pub fn init_ui(saved_theme: Option<&str>) {
     MONO_MODE.store(no_color(), Ordering::Relaxed);
     ASCII_MODE.store(!rich_unicode(), Ordering::Relaxed);
-    let light = match saved_theme {
-        Some("light") => true,
-        Some("dark") => false,
-        _ => detect_light(),
-    };
-    LIGHT_MODE.store(light, Ordering::Relaxed);
+    let theme = saved_theme
+        .and_then(Theme::parse)
+        .or_else(|| std::env::var("MARKS_THEME").ok().and_then(|v| Theme::parse(&v)))
+        .unwrap_or_else(|| if detect_light() { Theme::Light } else { Theme::Dark });
+    set_theme(theme);
 }
 
 fn no_color() -> bool {

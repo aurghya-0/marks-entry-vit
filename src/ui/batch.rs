@@ -272,36 +272,34 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
 pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
     let Some(cs) = app.consolidated.as_mut() else { return };
     let compact_summary = area.width < 88;
-    let split = cs.has_theory() && cs.has_practical();
     let sheet_title = "Combined Assessment Totals";
     let sum_h = if compact_summary { 5 } else { 4 };
     let [sum_area, table_area] = Layout::vertical([Constraint::Length(sum_h), Constraint::Min(6)]).areas(area);
 
     let total_students = cs.rows.len();
-    let mut graded_scores = Vec::new();
+    let mut pct_scores = Vec::new();
+    let mut graded = 0usize;
     let mut absent_n = 0usize;
     let mut fail_n = 0usize;
     for (ri, r) in cs.rows.iter().enumerate() {
         if r.all_absent {
             absent_n += 1;
         } else if r.has_any {
-            graded_scores.push(r.grand_total);
+            graded += 1;
+            if let Some(p) = cs.row_pct(ri) {
+                pct_scores.push(p);
+            }
             if cs.row_passed(ri) == Some(false) {
                 fail_n += 1;
             }
         }
     }
-    let graded = graded_scores.len();
     let pass_n = graded.saturating_sub(fail_n);
-    let avg_str = if graded_scores.is_empty() {
+    let avg_str = if pct_scores.is_empty() {
         "—".into()
     } else {
-        format!("{:.1}", graded_scores.iter().sum::<f64>() / graded_scores.len() as f64)
+        format!("{:.1}%", pct_scores.iter().sum::<f64>() / pct_scores.len() as f64)
     };
-    let grand_max_str = cs
-        .grand_max()
-        .map(|m| format!("/ {}", db::fmt(m)))
-        .unwrap_or_default();
 
     let filter_tag = if cs.subject_filter_label.is_empty() {
         String::new()
@@ -323,13 +321,13 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
     if compact_summary {
         let mut line2 = vec![
             Span::styled("Average ", Style::new().fg(pal().muted)),
-            Span::styled(format!("{avg_str} {grand_max_str}"), Style::new().fg(pal().accent_alt).bold()),
+            Span::styled(avg_str.clone(), Style::new().fg(pal().accent_alt).bold()),
         ];
         if cs.unscaled_weights {
             line2.push(Span::styled(" · ! set max marks", Style::new().fg(pal().fail_fg).bold()));
         } else {
             line2.push(Span::styled(
-                format!(" · Exams {}", cs.assessments.len()),
+                format!(" · Exams {} · Subjects {}", cs.assessments.len(), cs.subjects.len()),
                 Style::new().fg(pal().muted),
             ));
         }
@@ -397,11 +395,14 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
                 ]),
                 Line::from(vec![
                     Span::styled("Average  : ", Style::new().fg(pal().muted)),
-                    Span::styled(format!("{avg_str} {grand_max_str}"), Style::new().fg(pal().accent_alt).bold()),
+                    Span::styled(avg_str, Style::new().fg(pal().accent_alt).bold()),
                     if cs.unscaled_weights {
                         Span::styled("   ! Set max marks on weighted exams to scale", Style::new().fg(pal().fail_fg).bold())
                     } else {
-                        Span::styled(format!("   Exams: {}", cs.assessments.len()), Style::new().fg(pal().muted))
+                        Span::styled(
+                            format!("   Exams: {}   Subjects: {}", cs.assessments.len(), cs.subjects.len()),
+                            Style::new().fg(pal().muted),
+                        )
                     },
                 ]),
             ]),
@@ -447,32 +448,26 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         Some(SortOrder { field: SortField::Roll, dir }) => format!("Roll {}", arrow(dir)),
         _ => "Roll".into(),
     };
-    let tot_hdr = match (cs.grand_max(), cs.sort) {
-        (Some(gm), Some(SortOrder { field: SortField::Total, dir })) => format!("Grand (/{}) {}", db::fmt(gm), arrow(dir)),
-        (Some(gm), _) => format!("Grand (/{})", db::fmt(gm)),
-        (None, Some(SortOrder { field: SortField::Total, dir })) => format!("Grand {}", arrow(dir)),
-        (None, _) => "Grand".into(),
-    };
-
     let n_exams = cs.assessments.len();
     let idx_w = 3u16;
-    let (prn_w, name_w, roll_w, col_w, grand_w, status_w) = if table_area.width >= 100 {
-        (10, 15, 10, 13, 13, 7)
+    let (prn_w, name_w, roll_w, col_w, total_w, status_w, grade_w) = if table_area.width >= 125 {
+        (10, 15, 10, 17, 16, 10, 5)
     } else if table_area.width >= 80 {
-        (8, 12, 9, 10, 10, 6)
+        (8, 12, 9, 10, 10, 10, 4)
     } else {
-        (8, 10, 8, 9, 9, 6)
+        (8, 10, 8, 9, 9, 10, 4)
     };
     let show_roster = cs.has_roster && table_area.width >= 80;
-    let split_col_w = 12u16;
-    let totals_w = 3 + grand_w + if split { 3 + split_col_w + 3 + split_col_w } else { 0 };
+    let subject_widths: u16 = cs
+        .subjects
+        .iter()
+        .map(|_| 3 + total_w + 3 + status_w + 3 + grade_w)
+        .sum();
     let fixed_w = idx_w
         + 3
         + if show_roster { prn_w + 3 + name_w + 3 } else { 0 }
         + roll_w
-        + totals_w
-        + 3
-        + status_w
+        + subject_widths
         + 4;
     let avail = table_area.width.saturating_sub(fixed_w);
     let n_vis = ((avail / (col_w + 3)) as usize).clamp(1, n_exams);
@@ -506,10 +501,12 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         let max_chars = (col_w as usize)
             .saturating_sub(if has_l { 2 } else { 0 } + if has_r { 2 } else { 0 });
         let mut base = String::new();
-        let subject = a.subject_short();
-        if !subject.is_empty() {
-            base.push_str(&subject);
-            base.push('·');
+        if cs.subjects.len() > 1 {
+            let subject = a.subject_short();
+            if !subject.is_empty() {
+                base.push_str(&subject);
+                base.push('·');
+            }
         }
         base.push_str(&a.exam_name);
         base.push_str(&format!("[{}]", a.exam_type.short()));
@@ -531,24 +528,26 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
         hdr_cells.push(vsep());
         hdr_cells.push(right(lbl, Style::default()));
     }
-    hdr_cells.extend([vsep(), right(tot_hdr, Style::default())]);
-    if split {
-        let theory_hdr = match cs.theory_max() {
-            Some(m) => format!("Theory (/{})", db::fmt(m)),
-            None => "Theory".into(),
+    for subject in &cs.subjects {
+        let label = subject.display_label();
+        let mut suffix = match subject.max {
+            Some(m) => format!(" (/{})", db::fmt(m)),
+            None => String::new(),
         };
-        let prac_hdr = match cs.practical_max() {
-            Some(m) => format!("Prac (/{})", db::fmt(m)),
-            None => "Prac".into(),
-        };
+        if let Some(SortOrder { field: SortField::Total, dir }) = cs.sort {
+            suffix.push(' ');
+            suffix.push_str(arrow(dir));
+        }
+        let budget = (total_w as usize).saturating_sub(suffix.chars().count()).max(2);
+        let tot_hdr = format!("{}{suffix}", fit_text(&label, budget));
+        hdr_cells.extend([vsep(), right(tot_hdr, Style::default())]);
         hdr_cells.extend([
             vsep(),
-            right(theory_hdr, Style::default()),
+            right("Status".into(), Style::default()),
             vsep(),
-            right(prac_hdr, Style::default()),
+            right("Grade".into(), Style::default()),
         ]);
     }
-    hdr_cells.extend([vsep(), Cell::from("Status")]);
     let header = Row::new(hdr_cells)
         .style(Style::new().fg(pal().accent).bg(pal().hdr_bg).bold())
         .bottom_margin(1);
@@ -590,47 +589,37 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
                 cells.push(vsep());
                 cells.push(right(txt, st));
             }
-            let (st_txt, st_style) = {
-                let status = cs.row_status(ri);
-                let style = match status {
+            for si in 0..cs.subjects.len() {
+                let sr = &r.subjects[si];
+                let (tot_txt, tot_st) = if sr.all_absent {
+                    ("A".into(), Style::new().fg(pal().absent_fg).bold())
+                } else if !sr.has_any {
+                    ("—".into(), Style::new().fg(pal().muted))
+                } else if cs.subject_passed(ri, si) == Some(false) {
+                    (db::fmt((sr.total * 100.0).round() / 100.0), Style::new().fg(pal().fail_fg).bold())
+                } else {
+                    (db::fmt((sr.total * 100.0).round() / 100.0), Style::new().fg(pal().pass_fg).bold())
+                };
+                cells.extend([vsep(), right(tot_txt, tot_st)]);
+                let status = cs.subject_status(ri, si);
+                let st_style = match status {
                     "Absent" => Style::new().fg(pal().absent_fg).bold(),
                     "Below Pass" => Style::new().fg(pal().fail_fg).bold(),
                     "Pass" => Style::new().fg(pal().pass_fg),
                     "Marked" => Style::new().fg(pal().fg),
                     _ => Style::new().fg(pal().muted),
                 };
-                (status, style)
-            };
-            let (tot_txt, tot_st) = if r.all_absent {
-                ("A".into(), Style::new().fg(pal().absent_fg).bold())
-            } else if !r.has_any {
-                ("—".into(), Style::new().fg(pal().muted))
-            } else if cs.row_passed(ri) == Some(false) {
-                (db::fmt((r.grand_total * 100.0).round() / 100.0), Style::new().fg(pal().fail_fg).bold())
-            } else {
-                (db::fmt((r.grand_total * 100.0).round() / 100.0), Style::new().fg(pal().pass_fg).bold())
-            };
-            cells.extend([vsep(), right(tot_txt, tot_st)]);
-            if split {
-                let part = |any: bool, absent: bool, total: f64| {
-                    if absent {
-                        ("A".to_string(), Style::new().fg(pal().absent_fg).bold())
-                    } else if !any {
-                        ("—".to_string(), Style::new().fg(pal().muted))
-                    } else {
-                        (db::fmt((total * 100.0).round() / 100.0), Style::new().fg(pal().fg))
-                    }
+                cells.extend([vsep(), Cell::from(status).style(st_style)]);
+                let grade = cs.subject_grade(ri, si);
+                let (grade_txt, grade_st) = if grade.is_empty() {
+                    ("—".into(), Style::new().fg(pal().muted))
+                } else if grade == "F" {
+                    (grade, Style::new().fg(pal().fail_fg).bold())
+                } else {
+                    (grade, Style::new().fg(pal().pass_fg))
                 };
-                let (th_txt, th_st) = part(r.theory_any, r.theory_absent, r.theory_total);
-                let (pr_txt, pr_st) = part(r.practical_any, r.practical_absent, r.practical_total);
-                cells.extend([
-                    vsep(),
-                    right(th_txt, th_st),
-                    vsep(),
-                    right(pr_txt, pr_st),
-                ]);
+                cells.extend([vsep(), right(grade_txt, grade_st)]);
             }
-            cells.extend([vsep(), Cell::from(st_txt).style(st_style)]);
             let row = Row::new(cells);
             if selected {
                 row.style(sel_row())
@@ -653,16 +642,16 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
     for _ in 0..n_vis {
         widths.extend([Constraint::Length(3), Constraint::Length(col_w)]);
     }
-    widths.extend([Constraint::Length(3), Constraint::Length(grand_w)]);
-    if split {
+    for _ in &cs.subjects {
         widths.extend([
             Constraint::Length(3),
-            Constraint::Length(split_col_w),
+            Constraint::Length(total_w),
             Constraint::Length(3),
-            Constraint::Length(split_col_w),
+            Constraint::Length(status_w),
+            Constraint::Length(3),
+            Constraint::Length(grade_w),
         ]);
     }
-    widths.extend([Constraint::Length(3), Constraint::Length(status_w)]);
 
     let table = Table::new(rows, widths).column_spacing(0).header(header).block(block);
     f.render_stateful_widget(table, table_area, &mut cs.table_state);

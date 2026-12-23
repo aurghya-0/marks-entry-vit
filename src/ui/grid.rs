@@ -474,7 +474,7 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool, 
     g.col_off = g.col_off.min(nq - n_vis);
     let off = g.col_off;
 
-    let hl = hl_on(if editing { pal().edit_accent } else { pal().accent });
+    let hl = hl_on(if editing { pal().edit_accent } else { pal().selection });
     let right = |s: String, style: Style| Cell::new(Line::from(s).right_aligned()).style(style);
     let vsep = || Cell::from(" │ ").style(Style::new().fg(pal().grid_line));
     let lborder = || Cell::from("│").style(Style::new().fg(pal().grid_line).bg(Color::Reset));

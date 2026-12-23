@@ -44,6 +44,38 @@
     }
 
     #[test]
+    fn sidebar_is_hidden_when_narrow_and_navigates_when_wide() {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let conn = db::open_in_memory().unwrap();
+        let mut app = App::new(conn);
+
+        let mut narrow = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let buf = narrow.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(!content.contains("NAVIGATION"));
+
+        let mut wide = Terminal::new(TestBackend::new(132, 31)).unwrap();
+        let buf = wide.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("NAVIGATION"));
+        assert!(content.contains("Saved batches"));
+        let rect = app
+            .hits
+            .borrow()
+            .iter()
+            .find(|h| h.target == HitTarget::SidebarNav(2))
+            .map(|h| h.rect)
+            .expect("sidebar hit area");
+        app.on_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: rect.x + 2,
+            row: rect.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.screen, Screen::List);
+    }
+
+    #[test]
     fn draw_view_shows_prn_and_name_when_roster_imported() {
         let conn = db::open_in_memory().unwrap();
         let id = db::create_batch(&conn, "CSDS-A", 2, 2, Some(10.0), &[Some(10.0), Some(10.0)]).unwrap();
@@ -453,7 +485,7 @@
     }
 
     #[test]
-    fn draw_consolidated_separates_theory_and_practical() {
+    fn draw_consolidated_shows_subject_total_without_type_split() {
         let conn = db::open_in_memory().unwrap();
         let mse = db::create_batch_with_exam(&conn, "CSDS-A", "Mid Sem", 1, 2, None, &[Some(10.0)]).unwrap();
         let gid = db::load(&conn, mse).unwrap().unwrap().0.group_id;
@@ -470,9 +502,10 @@
         let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
         let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
         let content: String = buf.content.iter().map(|c| c.symbol()).collect();
-        assert!(content.contains("Theory (/10)"), "{content}");
-        assert!(content.contains("Prac (/10)"));
+        assert!(content.contains("DS (/10)"), "{content}");
         assert!(content.contains("Combined Assessment Totals"));
+        assert!(!content.contains("Theory (/10)"));
+        assert!(!content.contains("Prac (/10)"));
     }
 
     #[test]
