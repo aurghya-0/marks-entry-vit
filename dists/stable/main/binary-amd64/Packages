@@ -45,10 +45,10 @@ Version: 1.1.0
 Architecture: amd64
 Maintainer: aurghya-0 <aurghya-0@users.noreply.github.com>
 Filename: pool/main/m/marks-entry-vit/marks-entry-vit_1.1.0_amd64.deb
-Size: 1915770
-MD5sum: 7a5c19711bada8d3d41a1779203db325
-SHA1: 30f46096141202ba55810e56571abe6e427f1e59
-SHA256: 2479ca0516db6aa300c82b44760e6ffa53dad41f55e10a4704d2d976259bcd7b
+Size: 1915738
+MD5sum: 4fc1a954db1de010036bba3f67b45a7c
+SHA1: 6fe5c84f1b20f8e6fe2376151c6cb32f2cd1ea34
+SHA256: a01d79d9f9af0aaff70aa0701ff503052de91062519ab1fc703c5112afab3cad
 Section: utils
 Priority: optional
 Homepage: https://github.com/aurghya-0/marks-entry-vit
