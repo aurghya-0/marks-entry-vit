@@ -492,3 +492,102 @@
         assert!(content.contains("DS201"));
         assert!(content.contains("Data Structures"));
     }
+
+    #[test]
+    fn draw_help_overlay_lists_shortcuts_and_recent_messages() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "HelpTest", 1, 1, None, &[]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(5.0)).unwrap();
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // Entry
+        app.on_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL)); // status message
+        app.on_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Help"));
+        assert!(content.contains("Marks entry"));
+        assert!(content.contains("Ctrl+F"));
+        assert!(content.contains("Ctrl+L"));
+        assert!(content.contains("Paste"));
+        // Recent messages live at the bottom; End scrolls the overlay to them.
+        app.on_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Recent messages"));
+        assert!(content.contains("All marks are filled in."));
+    }
+
+    #[test]
+    fn draw_filtered_student_list_shows_counts_and_matches_only() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "FilterDraw", 1, 2, None, &[]).unwrap();
+        let roster = vec![
+            db::StudentInfo { prn: "231001".into(), name: "Aarav".into(), roll_number: "21BCE001".into() },
+            db::StudentInfo { prn: "231002".into(), name: "Diya".into(), roll_number: "21BCE002".into() },
+        ];
+        db::import_students(&conn, id, &roster).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        let mut app = App::new(conn);
+        app.open_batch(gid);
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        for c in "Diya".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let buf = term.draw(|f| draw(f, &mut app)).unwrap().buffer.clone();
+        let content: String = buf.content.iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Diya"));
+        assert!(content.contains("1/2"));
+        assert!(!content.contains("Aarav"));
+    }
+
+    #[test]
+    fn mouse_click_selects_menu_and_modal_rows() {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "MouseTest", 1, 1, None, &[]).unwrap();
+        let gid = db::load(&conn, id).unwrap().unwrap().0.group_id;
+        let mut app = App::new(conn);
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let _ = term.draw(|f| draw(f, &mut app)).unwrap();
+        let rect = app
+            .hits
+            .borrow()
+            .iter()
+            .find(|h| h.target == HitTarget::Menu(1))
+            .map(|h| h.rect)
+            .expect("menu row hit area");
+        let click = |x: u16, y: u16| {
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            }
+        };
+        app.on_mouse(click(rect.x + 2, rect.y));
+        assert_eq!(app.menu_sel, 1);
+        app.on_mouse(click(rect.x + 2, rect.y));
+        assert_eq!(app.screen, Screen::List);
+
+        app.open_batch(gid);
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        let _ = term.draw(|f| draw(f, &mut app)).unwrap();
+        let rect = app
+            .hits
+            .borrow()
+            .iter()
+            .find(|h| h.target == HitTarget::ModalRow(2))
+            .map(|h| h.rect)
+            .expect("modal row hit area");
+        app.on_mouse(click(rect.x + 2, rect.y));
+        assert!(matches!(&app.modal, Some(Modal::ManageMenu { sel: 2, .. })));
+        app.on_mouse(click(rect.x + 2, rect.y));
+        assert!(matches!(&app.modal, Some(Modal::SubjectList { .. })));
+    }

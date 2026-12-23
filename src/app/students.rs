@@ -7,7 +7,14 @@ impl App {
 
     pub(super) fn open_student_list(&mut self, group_id: i64, batch_name: String) {
         let students = db::load_group_students(&self.conn, group_id).unwrap_or_default();
-        self.modal = Some(Modal::StudentList { group_id, batch_name, students, sel: 0 });
+        self.modal = Some(Modal::StudentList {
+            group_id,
+            batch_name,
+            students,
+            sel: 0,
+            filter: String::new(),
+            filtering: false,
+        });
     }
 
     pub(super) fn key_student_list(
@@ -17,21 +24,55 @@ impl App {
         batch_name: String,
         students: Vec<db::StudentInfo>,
         sel: usize,
+        mut filter: String,
+        filtering: bool,
     ) {
-        let n = students.len();
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let visible = student_matches(&students, &filter);
+        let n = visible.len();
         let sel = if n == 0 { 0 } else { sel.min(n - 1) };
-        let reopen = |this: &mut Self, sel: usize| {
+        let reopen = |this: &mut Self, sel: usize, filter: String, filtering: bool| {
             this.modal = Some(Modal::StudentList {
                 group_id,
                 batch_name: batch_name.clone(),
                 students: students.clone(),
                 sel,
+                filter,
+                filtering,
             });
         };
+        if filtering {
+            match key.code {
+                KeyCode::Esc => reopen(self, 0, String::new(), false),
+                KeyCode::Enter => reopen(self, sel, filter, false),
+                KeyCode::Up | KeyCode::BackTab => reopen(self, sel.saturating_sub(1), filter, true),
+                KeyCode::Down | KeyCode::Tab if n > 0 => reopen(self, (sel + 1).min(n - 1), filter, true),
+                KeyCode::Backspace => {
+                    filter.pop();
+                    reopen(self, 0, filter, true);
+                }
+                KeyCode::Delete => {
+                    filter.clear();
+                    reopen(self, 0, filter, true);
+                }
+                KeyCode::Char(c) if !ctrl && !c.is_control() => {
+                    filter.push(c);
+                    reopen(self, 0, filter, true);
+                }
+                _ => reopen(self, sel, filter, true),
+            }
+            return;
+        }
         match key.code {
+            KeyCode::Esc if !filter.is_empty() => reopen(self, 0, String::new(), false),
             KeyCode::Esc | KeyCode::Char('q') => {}
-            KeyCode::Up | KeyCode::Char('k') if n > 0 => reopen(self, sel.saturating_sub(1)),
-            KeyCode::Down | KeyCode::Char('j') if n > 0 => reopen(self, (sel + 1).min(n - 1)),
+            KeyCode::Char('/' | 'f' | 'F') => reopen(self, sel, filter, true),
+            KeyCode::Up | KeyCode::Char('k') if n > 0 => reopen(self, sel.saturating_sub(1), filter, false),
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => reopen(self, (sel + 1).min(n - 1), filter, false),
+            KeyCode::Char('g') if n > 0 => reopen(self, 0, filter, false),
+            KeyCode::Char('G') if n > 0 => reopen(self, n - 1, filter, false),
+            KeyCode::PageUp if n > 0 => reopen(self, sel.saturating_sub(10), filter, false),
+            KeyCode::PageDown if n > 0 => reopen(self, (sel + 10).min(n - 1), filter, false),
             KeyCode::Char('a') => {
                 self.modal = Some(Modal::StudentInput {
                     group_id,
@@ -43,7 +84,7 @@ impl App {
                 });
             }
             KeyCode::Enter | KeyCode::Char('e') if n > 0 => {
-                let s = &students[sel];
+                let s = &students[visible[sel]];
                 self.modal = Some(Modal::StudentInput {
                     group_id,
                     batch_name,
@@ -54,7 +95,7 @@ impl App {
                 });
             }
             KeyCode::Char('d') if n > 0 => {
-                let s = &students[sel];
+                let s = &students[visible[sel]];
                 self.modal = Some(Modal::Confirm(
                     format!(
                         "Delete student {}? Their marks in this batch will be removed.",
@@ -63,7 +104,7 @@ impl App {
                     Action::DeleteStudent { group_id, batch_name, roll: s.roll_number.clone() },
                 ));
             }
-            _ => reopen(self, sel),
+            _ => reopen(self, sel, filter, false),
         }
     }
 
@@ -175,7 +216,7 @@ impl App {
                     return;
                 }
                 self.refresh_batch_hub(group_id);
-                self.status = Some((format!("Saved student {roll}."), true));
+                self.set_status(format!("Saved student {roll}."), true);
                 self.open_student_list(group_id, batch_name);
             }
             _ => {

@@ -607,6 +607,19 @@ pub(super) fn draw_query(f: &mut Frame, area: Rect, app: &mut App) {
         .block(res_block);
     q.table_state.select(Some(q.sel));
     f.render_stateful_widget(table, results_area, &mut q.table_state);
+    let offset = q.table_state.offset();
+    let rows_y = results_area.y + 3;
+    let visible = results_area.height.saturating_sub(4) as usize;
+    for i in 0..visible {
+        let idx = offset + i;
+        if idx >= q.filtered.len() {
+            break;
+        }
+        app.hits.borrow_mut().push(HitArea {
+            rect: Rect::new(results_area.x + 1, rows_y + i as u16, results_area.width.saturating_sub(2), 1),
+            target: HitTarget::QueryRow(idx),
+        });
+    }
 
     let visible_rows = results_area.height.saturating_sub(4) as usize;
     if q.filtered.len() > visible_rows && visible_rows > 0 {

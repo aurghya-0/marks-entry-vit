@@ -288,6 +288,17 @@ pub(super) fn draw_attainment(f: &mut Frame, area: Rect, app: &App) {
             Table::new(rows, widths).column_spacing(0).header(header).block(table_block),
             table_area,
         );
+        let rows_y = table_area.y + 3;
+        let visible = table_area.height.saturating_sub(4) as usize;
+        for i in 0..visible {
+            if i >= rep.stats.len() {
+                break;
+            }
+            app.register_hit(
+                Rect::new(table_area.x + 1, rows_y + i as u16, table_area.width.saturating_sub(2), 1),
+                HitTarget::AttainmentRow(i),
+            );
+        }
     }
 
     let rubric = Line::from(vec![

@@ -161,6 +161,7 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
 
     let selected = hub.selected;
     let mut rows: Vec<Row> = Vec::new();
+    let mut row_map: Vec<Option<usize>> = Vec::new();
     let mut display_sel = 0usize;
     for (subject, indices) in &groups {
         let title = if subject.trim().is_empty() { "No subject".to_string() } else { subject.clone() };
@@ -184,11 +185,13 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
         }
         group_cells.extend([sep(), Cell::from("")]);
         rows.push(Row::new(group_cells).style(Style::new().bg(pal().hdr_bg)));
+        row_map.push(None);
 
         for &ai in indices {
             if ai == selected {
                 display_sel = rows.len();
             }
+            row_map.push(Some(ai));
             let a = &hub.assessments[ai];
             let raw_max = a.raw_max_total();
             let per_q_str = if a.max_marks.iter().all(|m| m.is_none()) {
@@ -253,6 +256,17 @@ pub(super) fn draw_batch(f: &mut Frame, area: Rect, app: &mut App) {
         .highlight_symbol("▶ ")
         .block(block);
     f.render_stateful_widget(table, list_area, &mut hub.table_state);
+    let offset = hub.table_state.offset();
+    let rows_y = list_area.y + 3;
+    let visible = list_area.height.saturating_sub(4) as usize;
+    for i in 0..visible {
+        let idx = offset + i;
+        let Some(Some(ai)) = row_map.get(idx).copied() else { continue };
+        app.register_hit(
+            Rect::new(list_area.x + 1, rows_y + i as u16, list_area.width.saturating_sub(2), 1),
+            HitTarget::BatchHubRow(ai),
+        );
+    }
 }
 
 pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
@@ -652,5 +666,18 @@ pub(super) fn draw_consolidated(f: &mut Frame, area: Rect, app: &mut App) {
 
     let table = Table::new(rows, widths).column_spacing(0).header(header).block(block);
     f.render_stateful_widget(table, table_area, &mut cs.table_state);
+    let offset = cs.table_state.offset();
+    let rows_y = table_area.y + 3;
+    let visible = table_area.height.saturating_sub(4) as usize;
+    for i in 0..visible {
+        let idx = offset + i;
+        if idx >= cs.order.len() {
+            break;
+        }
+        app.hits.borrow_mut().push(HitArea {
+            rect: Rect::new(table_area.x + 1, rows_y + i as u16, table_area.width.saturating_sub(2), 1),
+            target: HitTarget::ConsolidatedRow(idx),
+        });
+    }
 }
 

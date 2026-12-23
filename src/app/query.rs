@@ -454,13 +454,13 @@ impl App {
             let records = std::mem::take(&mut self.query.records);
             self.query = QueryState { batches, records, return_to, ..Default::default() };
             self.query.apply_filter();
-            self.status = Some(("Cleared query filters.".into(), true));
+            self.set_status("Cleared query filters.", true);
             return;
         }
         if ctrl && key.code == KeyCode::Char('x') {
-            self.modal = Some(Modal::ExportMenu {
-                title: format!(" Export Query Results · {} matches ", self.query.filtered.len()),
-                items: vec![
+            self.open_export_menu(
+                format!(" Export Query Results · {} matches ", self.query.filtered.len()),
+                vec![
                     ExportItem {
                         label: "Query Matches — CSV",
                         desc: "marks_query.csv",
@@ -482,8 +482,7 @@ impl App {
                         action: ExportAction::Query { format: ExportFormat::Xlsx },
                     },
                 ],
-                sel: 0,
-            });
+            );
             return;
         }
 
@@ -792,7 +791,7 @@ impl App {
                         } else {
                             format!("No student found matching \"{q}\".")
                         };
-                        self.status = Some((msg, false));
+                        self.set_status(msg, false);
                     }
                 }
                 KeyCode::Char(c) if !ctrl && !c.is_control() && self.student_view.lookup.chars().count() < 40 => {
@@ -834,15 +833,14 @@ impl App {
             }
             KeyCode::Char('x' | 'X') => {
                 if self.student_view.current().is_some() {
-                    self.modal = Some(Modal::ExportMenu {
-                        title: " Export Student Marksheet ".into(),
-                        items: vec![ExportItem {
+                    self.open_export_menu(
+                        " Export Student Marksheet ".into(),
+                        vec![ExportItem {
                             label: "Student Marksheet — Typst",
                             desc: ".typ (+ .pdf)",
                             action: ExportAction::StudentTypst,
                         }],
-                        sel: 0,
-                    });
+                    );
                 }
             }
             _ => {}

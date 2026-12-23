@@ -1,5 +1,6 @@
 ﻿use crate::db;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+use ratatui::layout::Rect;
 use std::collections::{HashMap, HashSet};
 use super::analysis::SectionResultRow;
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -27,6 +28,7 @@ pub enum StatsSource {
 }
 
 pub enum Action {
+    Quit,
     Delete(i64),
     DeleteGroup(i64),
     DeleteSection { group_id: i64, batch_name: String, id: i64 },
@@ -63,6 +65,15 @@ impl ExportFormat {
             "json" => Some(ExportFormat::Json),
             "xlsx" | "excel" | "xls" => Some(ExportFormat::Xlsx),
             _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ExportFormat::Csv => "csv",
+            ExportFormat::Typst => "typst",
+            ExportFormat::Json => "json",
+            ExportFormat::Xlsx => "xlsx",
         }
     }
 }
@@ -159,9 +170,16 @@ pub enum Modal {
         current: HashMap<String, String>,
         marked: HashSet<String>,
         sel: usize,
+        filter: String,
+        filtering: bool,
     },
     GroupMark {
         group_number: String,
+        question: usize,
+        value: String,
+        error: Option<String>,
+    },
+    FillColumn {
         question: usize,
         value: String,
         error: Option<String>,
@@ -182,6 +200,8 @@ pub enum Modal {
         batch_name: String,
         students: Vec<db::StudentInfo>,
         sel: usize,
+        filter: String,
+        filtering: bool,
     },
     StudentInput {
         group_id: i64,
@@ -237,6 +257,27 @@ pub enum Modal {
         rows: Vec<SectionResultRow>,
         sel: usize,
     },
+    Help {
+        scroll: usize,
+    },
+}
+
+/// A clickable region recorded while drawing a screen or modal.
+#[derive(Clone, Debug)]
+pub struct HitArea {
+    pub rect: Rect,
+    pub target: HitTarget,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitTarget {
+    Menu(usize),
+    BatchRow(usize),
+    BatchHubRow(usize),
+    QueryRow(usize),
+    ConsolidatedRow(usize),
+    AttainmentRow(usize),
+    ModalRow(usize),
 }
 
 pub struct Setup {
@@ -280,6 +321,7 @@ pub enum UndoOp {
     Absent { row: usize, prev_marks: Vec<String>, was_absent: bool },
     InsertRow { at: usize },
     DeleteRow { at: usize, row_data: Vec<String>, was_absent: bool },
+    Paste { changes: Vec<(usize, usize, String)> },
 }
 
 /// What an absent student shows in every marks cell.

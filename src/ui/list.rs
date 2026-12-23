@@ -84,5 +84,18 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &mut App) {
         .highlight_symbol("▶ ")
         .block(block);
     f.render_stateful_widget(table, area, &mut app.list_state);
+    let offset = app.list_state.offset();
+    let rows_y = area.y + 3;
+    let visible = area.height.saturating_sub(4) as usize;
+    for i in 0..visible {
+        let idx = offset + i;
+        if idx >= app.batches.len() {
+            break;
+        }
+        app.register_hit(
+            Rect::new(area.x + 1, rows_y + i as u16, area.width.saturating_sub(2), 1),
+            HitTarget::BatchRow(idx),
+        );
+    }
 }
 

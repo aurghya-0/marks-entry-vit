@@ -37,7 +37,7 @@ impl App {
             ),
         };
         match res {
-            Ok(p) => self.status = Some((format!("Exported {p}"), true)),
+            Ok(p) => self.set_status(format!("Exported {p}"), true),
             Err(e) => self.err(format!("Export failed: {e}")),
         }
     }
@@ -90,6 +90,10 @@ impl App {
     }
 
     pub(super) fn run_export_action(&mut self, action: ExportAction) {
+        if let Some(fmt) = export_action_format(&action) {
+            self.last_export_format = fmt;
+            let _ = db::set_setting(&self.conn, "export_format", fmt.name());
+        }
         match action {
             ExportAction::GroupMarks { group_id, format } => self.export_group(group_id, format),
             ExportAction::Assessment { id, order, format } => {
@@ -121,24 +125,27 @@ impl App {
                     ExportFormat::Json => db::export_query_json(&recs),
                     ExportFormat::Xlsx => db::export_query_xlsx(&recs),
                 };
-                self.status = Some(match res {
+                let (msg, ok) = match res {
                     Ok(path) => (format!("Exported {} matches to {path}", recs.len()), true),
                     Err(e) => (format!("Export failed: {e}"), false),
-                });
+                };
+                self.set_status(msg, ok);
             }
             ExportAction::StudentTypst => {
                 if let Some(rec) = self.student_view.current() {
-                    self.status = Some(match db::export_student_typst(rec) {
+                    let (msg, ok) = match db::export_student_typst(rec) {
                         Ok(path) => (format!("Exported {path}"), true),
                         Err(e) => (format!("Export failed: {e}"), false),
-                    });
+                    };
+                    self.set_status(msg, ok);
                 }
             }
             ExportAction::AllMarksheets { id } => {
-                self.status = Some(match db::export_all_students_typst(&self.conn, id) {
+                let (msg, ok) = match db::export_all_students_typst(&self.conn, id) {
                     Ok(path) => (format!("Exported all student marksheets to {path}"), true),
                     Err(e) => (format!("Export failed: {e}"), false),
-                });
+                };
+                self.set_status(msg, ok);
             }
             ExportAction::SectionResults { group_id, format } => {
                 self.export_section_results(group_id, format);
@@ -156,7 +163,8 @@ impl App {
             Err(e) => return self.err(format!("Could not compute section results: {e}")),
         };
         if rows.is_empty() {
-            return self.status = Some(("No students or sections to summarize yet.".into(), false));
+            self.set_status("No students or sections to summarize yet.", false);
+            return;
         }
         let table = section_results_table(&rows);
         let res = match format {
@@ -178,7 +186,7 @@ impl App {
                 }),
         };
         match res {
-            Ok(p) => self.status = Some((format!("Exported {p}"), true)),
+            Ok(p) => self.set_status(format!("Exported {p}"), true),
             Err(e) => self.err(format!("Export failed: {e}")),
         }
     }
@@ -432,7 +440,7 @@ impl App {
                 }
                 let options = db::Ff876IdentifierOptions::from(&meta);
                 match db::export_ff876_typst_with_options(&self.conn, group_id, &batch_name, &meta, options) {
-                    Ok(out) => self.status = Some((format!("Exported FF:876 form to {out}"), true)),
+                    Ok(out) => self.set_status(format!("Exported FF:876 form to {out}"), true),
                     Err(e) => self.err(format!("FF:876 export failed: {e}")),
                 }
             }
@@ -457,10 +465,11 @@ impl App {
             ExportFormat::Json => db::export_assessment_json(&self.conn, id, order),
             ExportFormat::Xlsx => db::export_assessment_xlsx(&self.conn, id, order),
         };
-        self.status = Some(match res {
+        let (msg, ok) = match res {
             Ok(path) => (format!("Exported {path}"), true),
             Err(e) => (format!("Export failed: {e}"), false),
-        });
+        };
+        self.set_status(msg, ok);
     }
 
     pub(super) fn export_attainment(&mut self, format: ExportFormat) {
@@ -487,7 +496,7 @@ impl App {
         format: ExportFormat,
     ) {
         if rep.stats.is_empty() {
-            self.status = Some(("No COs mapped yet. Attach COs on assessments first.".into(), false));
+            self.set_status("No COs mapped yet. Attach COs on assessments first.", false);
             return;
         }
         let csv_rows: Vec<db::CoCsvRow> = rep
@@ -538,7 +547,7 @@ impl App {
             ExportFormat::Csv => db::export_co_attainment_csv(batch_name, id, target_pct, &csv_rows),
         };
         match res {
-            Ok(p) => self.status = Some((format!("Saved {p}"), true)),
+            Ok(p) => self.set_status(format!("Saved {p}"), true),
             Err(e) => self.err(format!("CO export failed: {e}")),
         }
     }

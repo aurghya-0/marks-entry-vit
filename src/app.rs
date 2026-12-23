@@ -8,6 +8,7 @@ mod grid;
 mod model;
 mod modals;
 mod palette;
+mod paste;
 mod profiles;
 mod query;
 mod sections;
@@ -23,7 +24,10 @@ pub use analysis::{
     ConsolidatedState, SectionResultRow,
 };
 pub use grid::{CoReport, Grid, GridHit};
-pub use model::{Action, DetailsEdit, ExamSettingsState, ExportAction, ExportFormat, ExportItem, Modal, PaletteCommand, Screen, Setup, StatsSource, UndoOp, ABSENT};
+pub use model::{
+    Action, DetailsEdit, ExamSettingsState, ExportAction, ExportFormat, ExportItem, HitArea, HitTarget, Modal,
+    PaletteCommand, Screen, Setup, StatsSource, UndoOp, ABSENT,
+};
 pub use query::{QuerySort, QueryState, StudentViewState};
 pub use sort::{SortDir, SortField, SortOrder};
 
@@ -31,8 +35,57 @@ use crate::db::{self, BatchGroupInfo};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use ratatui::layout::Rect;
 use ratatui::widgets::TableState;
 use rusqlite::Connection;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+const STATUS_TTL: Duration = Duration::from_secs(6);
+const STATUS_LOG_LIMIT: usize = 30;
+
+/// Kept undo history for an assessment while it is closed.
+struct GridUndoCache {
+    ncols: usize,
+    rows: usize,
+    ops: Vec<UndoOp>,
+}
+
+/// Export format carried by an export action, if it exports a configurable format.
+pub(super) fn export_action_format(action: &ExportAction) -> Option<ExportFormat> {
+    match action {
+        ExportAction::GroupMarks { format, .. }
+        | ExportAction::Assessment { format, .. }
+        | ExportAction::Consolidated { format, .. }
+        | ExportAction::CombinedCo { format, .. }
+        | ExportAction::CurrentCo { format }
+        | ExportAction::Query { format }
+        | ExportAction::SectionResults { format, .. } => Some(*format),
+        ExportAction::StudentTypst | ExportAction::AllMarksheets { .. } | ExportAction::Ff876Form(_) => None,
+    }
+}
+
+/// Indices of students matching every whitespace-separated term of `filter`
+/// against roll number, PRN and name.
+pub fn student_matches(students: &[db::StudentInfo], filter: &str) -> Vec<usize> {
+    let terms: Vec<String> = filter
+        .split_whitespace()
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    if terms.is_empty() {
+        return (0..students.len()).collect();
+    }
+    students
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            let hay = format!("{} {} {}", s.roll_number, s.prn, s.name).to_ascii_lowercase();
+            terms.iter().all(|t| hay.contains(t))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
 
 pub struct App {
     pub conn: Connection,
@@ -56,11 +109,22 @@ pub struct App {
     pub modal: Option<Modal>,
     /// (message, is_ok)
     pub status: Option<(String, bool)>,
+    pub status_at: Option<Instant>,
+    pub status_log: VecDeque<(String, bool)>,
+    /// Last export format picked, remembered for preselecting the next export menu.
+    pub last_export_format: ExportFormat,
+    /// Cached undo history keyed by assessment id, restored when re-entering.
+    undo_cache: HashMap<i64, GridUndoCache>,
+    /// Clickable regions recorded by the last draw.
+    pub hits: RefCell<Vec<HitArea>>,
 }
 
 impl App {
     pub fn new(conn: Connection) -> Self {
         let batches = db::list_groups(&conn).unwrap_or_default();
+        let last_export_format = db::get_setting(&conn, "export_format")
+            .and_then(|s| ExportFormat::parse(&s))
+            .unwrap_or(ExportFormat::Csv);
         App {
             conn,
             screen: Screen::Menu,
@@ -81,6 +145,121 @@ impl App {
             stats_source: StatsSource::default(),
             modal: None,
             status: None,
+            status_at: None,
+            status_log: VecDeque::new(),
+            last_export_format,
+            undo_cache: HashMap::new(),
+            hits: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Records a clickable region for the frame currently being drawn.
+    pub fn register_hit(&self, rect: Rect, target: HitTarget) {
+        if rect.width > 0 && rect.height > 0 {
+            self.hits.borrow_mut().push(HitArea { rect, target });
+        }
+    }
+
+    /// Records a footer message and adds it to the message history.
+    pub(super) fn set_status(&mut self, msg: impl Into<String>, ok: bool) {
+        let msg = msg.into();
+        self.status = Some((msg.clone(), ok));
+        self.status_at = Some(Instant::now());
+        if self.status_log.len() >= STATUS_LOG_LIMIT {
+            self.status_log.pop_front();
+        }
+        self.status_log.push_back((msg, ok));
+    }
+
+    /// Clears the active footer message (the history keeps it).
+    pub(super) fn clear_status(&mut self) {
+        self.status = None;
+        self.status_at = None;
+    }
+
+    /// Expires a successful footer message after its display window.
+    /// Returns true when the status was cleared so a redraw is needed.
+    pub fn tick(&mut self) -> bool {
+        if self.status.is_some() && self.status_at.is_none() {
+            self.status_at = Some(Instant::now());
+            return false;
+        }
+        let expired = self
+            .status_at
+            .is_some_and(|at| at.elapsed() >= STATUS_TTL)
+            && self.status.as_ref().is_some_and(|(_, ok)| *ok);
+        if expired {
+            self.status = None;
+            self.status_at = None;
+        }
+        expired
+    }
+
+    /// Opens an export menu with the last used format preselected.
+    pub(super) fn open_export_menu(&mut self, title: String, items: Vec<ExportItem>) {
+        let sel = items
+            .iter()
+            .position(|it| export_action_format(&it.action) == Some(self.last_export_format))
+            .unwrap_or(0);
+        self.modal = Some(Modal::ExportMenu { title, items, sel });
+    }
+
+    /// Drawn message history shared by the help overlay.
+    pub fn message_history(&self) -> &VecDeque<(String, bool)> {
+        &self.status_log
+    }
+
+    /// Remembers the current grid's undo history before it is reloaded.
+    pub(super) fn remember_grid_undo(&mut self) {
+        let Some(g) = self.grid.as_ref() else { return };
+        let Some(id) = g.id else { return };
+        if g.undo_stack.is_empty() {
+            self.undo_cache.remove(&id);
+            return;
+        }
+        self.undo_cache.insert(
+            id,
+            GridUndoCache { ncols: g.ncols(), rows: g.cells.len(), ops: g.undo_stack.clone() },
+        );
+    }
+
+    /// Restores cached undo history when the reloaded grid has the same shape.
+    pub(super) fn restore_grid_undo(&mut self, g: &mut Grid) {
+        let Some(id) = g.id else { return };
+        if let Some(cache) = self.undo_cache.get(&id) {
+            if cache.ncols == g.ncols() && cache.rows == g.cells.len() {
+                g.undo_stack = cache.ops.clone();
+            }
+        }
+    }
+
+    pub(super) fn open_help(&mut self) {
+        self.modal = Some(Modal::Help { scroll: 0 });
+    }
+
+    pub(super) fn key_help(&mut self, key: KeyEvent, scroll: usize) {
+        let next = match key.code {
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'Q' | '?') => return,
+            KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => scroll.saturating_add(1),
+            KeyCode::PageUp => scroll.saturating_sub(8),
+            KeyCode::PageDown => scroll.saturating_add(8),
+            KeyCode::Home | KeyCode::Char('g') => 0,
+            KeyCode::End | KeyCode::Char('G') => scroll.saturating_add(1000),
+            _ => scroll,
+        };
+        self.modal = Some(Modal::Help { scroll: next });
+    }
+
+    fn can_open_help(&self) -> bool {
+        if self.modal.is_some() || self.details.is_some() {
+            return false;
+        }
+        match self.screen {
+            Screen::Setup => false,
+            Screen::Query => !matches!(self.query.focus, 0 | 3 | 4),
+            Screen::Student => !self.student_view.typing_lookup,
+            _ => true,
         }
     }
 
@@ -94,18 +273,26 @@ impl App {
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
-        self.status = None;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
             if self.screen == Screen::Entry {
+                if let Some(g) = self.grid.as_mut() {
+                    g.flush_cell_edit();
+                }
                 self.commit_current();
             }
-            self.quit = true;
+            self.modal = Some(Modal::Confirm(
+                "Quit marks-entry-vit? Your changes are saved automatically.".into(),
+                Action::Quit,
+            ));
             return;
         }
         if let Some(modal) = self.modal.take() {
             match modal {
-                Modal::Message(_) => {}
+                Modal::Message(text) => match key.code {
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ' | 'q' | 'Q') => {}
+                    _ => self.modal = Some(Modal::Message(text)),
+                },
                 Modal::Confirm(text, action) => match key.code {
                     KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => self.run_action(action),
                     KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {}
@@ -145,8 +332,8 @@ impl App {
                 Modal::ManageMenu { group_id, batch_name, sel } => {
                     self.key_manage_menu(key, group_id, batch_name, sel)
                 }
-                Modal::StudentList { group_id, batch_name, students, sel } => {
-                    self.key_student_list(key, group_id, batch_name, students, sel)
+                Modal::StudentList { group_id, batch_name, students, sel, filter, filtering } => {
+                    self.key_student_list(key, group_id, batch_name, students, sel, filter, filtering)
                 }
                 Modal::StudentInput { group_id, batch_name, edit_roll, fields, focus, error } => {
                     self.key_student_input(key, group_id, batch_name, edit_roll, fields, focus, error)
@@ -154,12 +341,18 @@ impl App {
                 Modal::CommandPalette { input, sel, commands, filtered } => {
                     self.key_palette(key, input, sel, commands, filtered)
                 }
-                Modal::GroupAssign { group_id, batch_name, group_number, students, current, marked, sel } => {
-                    self.key_group_assign(key, group_id, batch_name, group_number, students, current, marked, sel)
+                Modal::GroupAssign { group_id, batch_name, group_number, students, current, marked, sel, filter, filtering } => {
+                    self.key_group_assign(
+                        key, group_id, batch_name, group_number, students, current, marked, sel, filter, filtering,
+                    )
                 }
                 Modal::GroupMark { group_number, question, value, error } => {
                     self.key_group_mark(key, group_number, question, value, error)
                 }
+                Modal::FillColumn { question, value, error } => {
+                    self.key_fill_column(key, question, value, error)
+                }
+                Modal::Help { scroll } => self.key_help(key, scroll),
                 Modal::AckForm { group_id, batch_name, fields, focus, error } => {
                     self.key_ack_form_modal(key, group_id, batch_name, fields, focus, error)
                 }
@@ -188,10 +381,16 @@ impl App {
             self.key_details_inline(key);
             return;
         }
+        if self.can_open_help() && key.code == KeyCode::Char('?') {
+            self.open_help();
+            return;
+        }
         if self.palette_trigger(key.code) {
             self.open_palette();
             return;
         }
+        let before_screen = self.screen;
+        let before_status = self.status.clone();
         match self.screen {
             Screen::Menu => self.key_menu(key),
             Screen::Setup => self.key_setup(key),
@@ -204,6 +403,10 @@ impl App {
             Screen::Query => self.key_query(key),
             Screen::Student => self.key_student(key),
             Screen::Stats => self.key_stats(key),
+        }
+        // Moving to another screen drops a stale message unless this key set a new one.
+        if self.screen != before_screen && self.status == before_status {
+            self.clear_status();
         }
     }
 
@@ -233,9 +436,21 @@ impl App {
                 Modal::AckIdChoice { sel, .. } => *sel = step(*sel, delta, 4),
                 Modal::Ff876Identifiers { focus, .. } => *focus = step(*focus, delta, 2),
                 Modal::SectionList { sel, sections, .. } => *sel = step(*sel, delta, sections.len()),
+                Modal::SubjectList { sel, subjects, .. } => *sel = step(*sel, delta, subjects.len()),
                 Modal::ProjectGroupList { sel, groups, .. } => *sel = step(*sel, delta, groups.len()),
                 Modal::ProfileList { sel, profiles, .. } => *sel = step(*sel, delta, profiles.len()),
                 Modal::SectionResults { sel, rows, .. } => *sel = step(*sel, delta, rows.len()),
+                Modal::ManageMenu { sel, .. } => *sel = step(*sel, delta, 6),
+                Modal::StudentList { sel, students, filter, .. } => {
+                    *sel = step(*sel, delta, student_matches(students, filter).len())
+                }
+                Modal::GroupAssign { sel, students, filter, .. } => {
+                    *sel = step(*sel, delta, student_matches(students, filter).len())
+                }
+                Modal::CommandPalette { sel, filtered, .. } => *sel = step(*sel, delta, filtered.len()),
+                Modal::Help { scroll } => {
+                    *scroll = if delta < 0 { scroll.saturating_sub(delta.unsigned_abs()) } else { scroll.saturating_add(delta as usize) };
+                }
                 _ => {}
             }
             return;
@@ -285,12 +500,76 @@ impl App {
     }
 
     fn click_at(&mut self, x: u16, y: u16) {
-        if self.modal.is_some() || !matches!(self.screen, Screen::View | Screen::Entry) {
+        let pos = (x, y).into();
+        if self.modal.is_some() {
+            let target = self
+                .hits
+                .borrow()
+                .iter()
+                .rev()
+                .find(|h| h.rect.contains(pos))
+                .map(|h| h.target);
+            if let Some(HitTarget::ModalRow(idx)) = target {
+                self.click_modal_row(idx);
+            }
+            return;
+        }
+        if !matches!(self.screen, Screen::View | Screen::Entry) {
+            let target = self
+                .hits
+                .borrow()
+                .iter()
+                .rev()
+                .find(|h| h.rect.contains(pos))
+                .map(|h| h.target);
+            match target {
+                Some(HitTarget::Menu(i)) => {
+                    if self.menu_sel == i {
+                        self.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    } else {
+                        self.menu_sel = i;
+                    }
+                }
+                Some(HitTarget::BatchRow(i)) if i < self.batches.len() => {
+                    let cur = self.list_state.selected().unwrap_or(0);
+                    self.list_state.select(Some(i));
+                    if cur == i {
+                        self.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    }
+                }
+                Some(HitTarget::BatchHubRow(i)) => {
+                    if let Some(hub) = self.batch_hub.as_mut().filter(|h| i < h.assessments.len()) {
+                        let cur = hub.selected;
+                        hub.selected = i;
+                        if cur == i {
+                            self.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                        }
+                    }
+                }
+                Some(HitTarget::QueryRow(i)) if i < self.query.filtered.len() => {
+                    let cur = self.query.sel;
+                    self.query.sel = i;
+                    self.query.table_state.select(Some(i));
+                    if cur == i {
+                        self.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    }
+                }
+                Some(HitTarget::ConsolidatedRow(i)) => {
+                    if let Some(cs) = self.consolidated.as_mut().filter(|c| i < c.order.len()) {
+                        cs.row = i;
+                        cs.table_state.select(Some(i));
+                    }
+                }
+                Some(HitTarget::AttainmentRow(i)) if i < self.attain_rows() => {
+                    self.attain_sel = i;
+                }
+                _ => {}
+            }
             return;
         }
         let Some(g) = self.grid.as_ref() else { return };
         let hit = &g.hit;
-        if !hit.rows.contains((x, y).into()) {
+        if !hit.rows.contains(pos) {
             return;
         }
         // The table's rows start with the header separator line at index 0.
@@ -316,11 +595,135 @@ impl App {
         }
     }
 
-    fn run_action(&mut self, action: Action) {        match action {
+    /// Clicking a modal list row selects it; clicking the selected row activates it.
+    fn click_modal_row(&mut self, idx: usize) {
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let activate = match self.modal.as_mut() {
+            Some(Modal::ExportMenu { sel, items, .. }) => {
+                if idx >= items.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::AckIdChoice { sel, .. }) => {
+                if idx >= 4 {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::SectionList { sel, sections, .. }) => {
+                if idx >= sections.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::SubjectList { sel, subjects, .. }) => {
+                if idx >= subjects.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::ProjectGroupList { sel, groups, .. }) => {
+                if idx >= groups.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::ProfileList { sel, profiles, .. }) => {
+                if idx >= profiles.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::StudentList { sel, students, filter, .. }) => {
+                let visible: Vec<usize> = student_matches(students, filter);
+                if idx >= visible.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::GroupAssign { sel, students, filter, .. }) => {
+                let visible: Vec<usize> = student_matches(students, filter);
+                if idx >= visible.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::SectionResults { sel, rows, .. }) => {
+                if idx >= rows.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::ManageMenu { sel, .. }) => {
+                if idx >= 6 {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::CommandPalette { sel, filtered, .. }) => {
+                if idx >= filtered.len() {
+                    return;
+                }
+                let was = *sel == idx;
+                *sel = idx;
+                was
+            }
+            Some(Modal::Ff876Identifiers { focus, .. }) => {
+                if idx >= 2 {
+                    return;
+                }
+                let was = *focus == idx;
+                *focus = idx;
+                was
+            }
+            Some(Modal::Help { scroll }) => {
+                *scroll = scroll.saturating_add(idx);
+                return;
+            }
+            _ => return,
+        };
+        if activate
+            && matches!(
+                self.modal,
+                Some(Modal::ExportMenu { .. })
+                    | Some(Modal::ManageMenu { .. })
+                    | Some(Modal::AckIdChoice { .. })
+                    | Some(Modal::CommandPalette { .. })
+            )
+        {
+            self.on_key(key);
+        }
+    }
+
+    fn run_action(&mut self, action: Action) {
+        match action {
+            Action::Quit => self.quit = true,
             Action::Delete(id) => {
                 let gid = self.batch_hub.as_ref().map(|h| h.group.id);
                 match db::delete(&self.conn, id) {
                     Ok(()) => {
+                        self.undo_cache.remove(&id);
                         if let Some(gid) = gid {
                             if db::load_group(&self.conn, gid).ok().flatten().is_some() {
                                 self.open_batch(gid);
@@ -330,15 +733,16 @@ impl App {
                         } else {
                             self.open_list();
                         }
-                        self.status = Some((format!("Deleted assessment #{id}."), true));
+                        self.set_status(format!("Deleted assessment #{id}."), true);
                     }
                     Err(e) => self.err(format!("Could not delete: {e}")),
                 }
             }
             Action::DeleteGroup(gid) => match db::delete_group(&self.conn, gid) {
                 Ok(()) => {
+                    self.undo_cache.clear();
                     self.refresh_list();
-                    self.status = Some((format!("Deleted batch #{gid}."), true));
+                    self.set_status(format!("Deleted batch #{gid}."), true);
                 }
                 Err(e) => self.err(format!("Could not delete batch: {e}")),
             },

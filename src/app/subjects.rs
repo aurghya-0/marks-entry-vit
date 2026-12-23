@@ -129,7 +129,7 @@ impl App {
                     return;
                 }
                 self.refresh_batch_hub(group_id);
-                self.status = Some((format!("Saved subject {}.", db::subject_label(&name, &code)), true));
+                self.set_status(format!("Saved subject {}.", db::subject_label(&name, &code)), true);
                 self.open_subject_list(group_id, batch_name);
             }
             _ => {

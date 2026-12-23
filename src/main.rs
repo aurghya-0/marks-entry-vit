@@ -3,20 +3,34 @@ mod cli;
 mod db;
 mod ui;
 
-use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    KeyEventKind,
+};
 use ratatui::crossterm::execute;
 use ratatui::DefaultTerminal;
 use rusqlite::Connection;
 use std::error::Error;
+use std::time::Duration;
 
 fn run(terminal: &mut DefaultTerminal, app: &mut app::App) -> Result<(), Box<dyn Error>> {
     while !app.quit {
         terminal.draw(|f| ui::draw(f, app))?;
-        match event::read()? {
-            // Windows also reports key releases; only react to presses.
-            Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
-            Event::Mouse(mouse) => app.on_mouse(mouse),
-            _ => {}
+        // Wait for input, also waking periodically to expire a success message.
+        loop {
+            if event::poll(Duration::from_millis(200))? {
+                match event::read()? {
+                    // Windows also reports key releases; only react to presses.
+                    Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
+                    Event::Mouse(mouse) => app.on_mouse(mouse),
+                    Event::Paste(text) => app.on_paste(text),
+                    _ => {}
+                }
+                break;
+            }
+            if app.tick() {
+                break;
+            }
         }
     }
     Ok(())
@@ -121,10 +135,10 @@ fn main() {
         std::process::exit(1);
     }
     let mut terminal = ratatui::init();
-    let _ = execute!(std::io::stdout(), EnableMouseCapture);
+    let _ = execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste);
     ui::init_ui(theme.as_deref());
     let res = run(&mut terminal, &mut app);
-    let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste, DisableMouseCapture);
     ratatui::restore();
     if let Err(e) = res {
         eprintln!("Error: {e}");

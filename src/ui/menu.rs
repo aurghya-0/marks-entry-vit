@@ -38,21 +38,39 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
         );
         f.render_widget(Paragraph::new(banner_lines), banner_rect);
 
-        let stats_line = Line::from(vec![
-            Span::styled(format!("{} Batches: ", icon("📚", "#")), Style::new().fg(pal().muted)),
-            Span::styled(total_batches.to_string(), Style::new().fg(pal().fg).bold()),
-            Span::styled("   ✅ Complete: ", Style::new().fg(pal().muted)),
-            Span::styled(complete_batches.to_string(), Style::new().fg(pal().pass_fg).bold()),
-            Span::styled("   ⏳ Pending: ", Style::new().fg(pal().muted)),
-            Span::styled(
-                pending_batches.to_string(),
-                Style::new().fg(if pending_batches > 0 { pal().accent_alt } else { pal().muted }).bold(),
-            ),
-            Span::styled("   💾 DB: ", Style::new().fg(pal().muted)),
-            Span::styled(db::db_path_short(), Style::new().fg(pal().accent)),
-        ])
-        .alignment(Alignment::Center);
-        f.render_widget(Paragraph::new(stats_line), stats_rect);
+        let stats_lines = if total_batches == 0 {
+            vec![
+                Line::from(vec![
+                    Span::styled(format!(" {} ", icon("👋", "*")), Style::new().fg(pal().accent_alt).bold()),
+                    Span::styled(
+                        "No batches yet — press n to create your first batch.",
+                        Style::new().fg(pal().fg).bold(),
+                    ),
+                ])
+                .alignment(Alignment::Center),
+                Line::from(vec![
+                    Span::styled("DB: ", Style::new().fg(pal().muted)),
+                    Span::styled(db::db_path_short(), Style::new().fg(pal().accent)),
+                ])
+                .alignment(Alignment::Center),
+            ]
+        } else {
+            vec![Line::from(vec![
+                Span::styled(format!("{} Batches: ", icon("📚", "#")), Style::new().fg(pal().muted)),
+                Span::styled(total_batches.to_string(), Style::new().fg(pal().fg).bold()),
+                Span::styled("   ✅ Complete: ", Style::new().fg(pal().muted)),
+                Span::styled(complete_batches.to_string(), Style::new().fg(pal().pass_fg).bold()),
+                Span::styled("   ⏳ Pending: ", Style::new().fg(pal().muted)),
+                Span::styled(
+                    pending_batches.to_string(),
+                    Style::new().fg(if pending_batches > 0 { pal().accent_alt } else { pal().muted }).bold(),
+                ),
+                Span::styled("   💾 DB: ", Style::new().fg(pal().muted)),
+                Span::styled(db::db_path_short(), Style::new().fg(pal().accent)),
+            ])
+            .alignment(Alignment::Center)]
+        };
+        f.render_widget(Paragraph::new(stats_lines), stats_rect);
 
         centered(list_rect, card_w, list_h)
     } else {
@@ -100,10 +118,21 @@ pub(super) fn draw_menu(f: &mut Frame, area: Rect, app: &App) {
                 .border_type(BorderType::Rounded)
                 .border_style(Style::new().fg(pal().accent))
                 .padding(Padding::horizontal(1))
-                .title(format!(" {} Main Menu ", icon("📋", "="))),
+                .title(if total_batches == 0 {
+                    format!(" {} Main Menu — press n to create your first batch ", icon("📋", "="))
+                } else {
+                    format!(" {} Main Menu ", icon("📋", "="))
+                }),
         );
     let mut st = ListState::default().with_selected(Some(app.menu_sel));
     f.render_stateful_widget(list, menu_area, &mut st);
+    // Five fixed menu rows live inside the card's inner area, one line each.
+    let inner = menu_area.inner(Margin { vertical: 1, horizontal: 2 });
+    for i in 0..5u16 {
+        if i < inner.height {
+            app.register_hit(Rect::new(inner.x, inner.y + i, inner.width, 1), HitTarget::Menu(i as usize));
+        }
+    }
 }
 
 pub(super) fn draw_setup(f: &mut Frame, area: Rect, app: &App) {
@@ -186,15 +215,37 @@ pub(super) fn draw_setup(f: &mut Frame, area: Rect, app: &App) {
         4 => "Optional pass total. Blank disables pass/fail checks.",
         _ => "CSV: PRN, Name, Roll · TXT: one roll per line.",
     };
+    let roster_note = {
+        let path = app.setup.fields[5].trim();
+        if path.is_empty() || !std::path::Path::new(path).is_file() {
+            None
+        } else {
+            match db::parse_students_csv(path) {
+                Ok(students) => Some((format!("Roster: {} student(s) parsed", students.len()), true)),
+                Err(msg) => Some((msg, false)),
+            }
+        }
+    };
     let footer_line = match &app.setup.error {
         Some(msg) => Line::from(vec![
             Span::styled("⚠ ", Style::new().fg(pal().fail_fg).bold()),
             Span::styled(msg.as_str(), Style::new().fg(pal().fail_fg)),
         ]),
-        None => Line::from(vec![
-            Span::styled("ℹ ", Style::new().fg(pal().accent).bold()),
-            Span::styled(focus_hint, Style::new().fg(pal().muted)),
-        ]),
+        None => {
+            let mut spans = vec![
+                Span::styled("ℹ ", Style::new().fg(pal().accent).bold()),
+                Span::styled(focus_hint.to_string(), Style::new().fg(pal().muted)),
+            ];
+            if let Some((note, ok)) = roster_note {
+                spans.push(Span::styled("  ·  ", Style::new().fg(pal().muted)));
+                if ok {
+                    spans.push(Span::styled(format!("{} {note}", icon("✓", "+")), Style::new().fg(pal().pass_fg).bold()));
+                } else {
+                    spans.push(Span::styled(format!("⚠ {note}"), Style::new().fg(pal().fail_fg)));
+                }
+            }
+            Line::from(spans)
+        }
     };
     f.render_widget(Paragraph::new(footer_line), footer_rect);
 }

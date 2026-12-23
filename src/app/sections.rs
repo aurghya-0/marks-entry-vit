@@ -216,7 +216,7 @@ impl App {
                     g.reload_meta(&self.conn);
                 }
                 self.refresh_batch_hub(group_id);
-                self.status = Some((format!("Saved section {label} ({start} – {end})."), true));
+                self.set_status(format!("Saved section {label} ({start} – {end})."), true);
                 self.open_section_list(group_id, batch_name);
             }
             _ => {
@@ -359,7 +359,7 @@ impl App {
                     g.reload_meta(&self.conn);
                 }
                 self.refresh_batch_hub(group_id);
-                self.status = Some((format!("Saved project group {number}."), true));
+                self.set_status(format!("Saved project group {number}."), true);
                 self.open_project_group_list(group_id, batch_name);
             }
             _ => {
@@ -395,6 +395,8 @@ impl App {
             current,
             marked,
             sel: 0,
+            filter: String::new(),
+            filtering: false,
         });
     }
 
@@ -409,13 +411,19 @@ impl App {
         current: std::collections::HashMap<String, String>,
         mut marked: HashSet<String>,
         mut sel: usize,
+        mut filter: String,
+        filtering: bool,
     ) {
-        let n = students.len();
-        if n > 0 {
-            sel = sel.min(n - 1);
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let visible = student_matches(&students, &filter);
+        let nv = visible.len();
+        if nv > 0 {
+            sel = sel.min(nv - 1);
+        } else {
+            sel = 0;
         }
         let key_of = |i: usize| students[i].roll_number.trim().to_ascii_lowercase();
-        let reopen = |this: &mut Self, marked: HashSet<String>, sel: usize| {
+        let reopen = |this: &mut Self, marked: HashSet<String>, sel: usize, filter: String, filtering: bool| {
             this.modal = Some(Modal::GroupAssign {
                 group_id,
                 batch_name: batch_name.clone(),
@@ -424,30 +432,58 @@ impl App {
                 current: current.clone(),
                 marked,
                 sel,
+                filter,
+                filtering,
             });
         };
+        if filtering {
+            match key.code {
+                KeyCode::Esc => reopen(self, marked, 0, String::new(), false),
+                KeyCode::Enter => reopen(self, marked, sel, filter, false),
+                KeyCode::Up | KeyCode::BackTab => reopen(self, marked, sel.saturating_sub(1), filter, true),
+                KeyCode::Down | KeyCode::Tab if nv > 0 => reopen(self, marked, (sel + 1).min(nv - 1), filter, true),
+                KeyCode::Backspace => {
+                    filter.pop();
+                    reopen(self, marked, 0, filter, true);
+                }
+                KeyCode::Delete => {
+                    filter.clear();
+                    reopen(self, marked, 0, filter, true);
+                }
+                KeyCode::Char(c) if !ctrl && !c.is_control() => {
+                    filter.push(c);
+                    reopen(self, marked, 0, filter, true);
+                }
+                _ => reopen(self, marked, sel, filter, true),
+            }
+            return;
+        }
         match key.code {
+            KeyCode::Esc if !filter.is_empty() => reopen(self, marked, 0, String::new(), false),
             KeyCode::Esc => {}
-            KeyCode::Up | KeyCode::Char('k') if n > 0 => reopen(self, marked, sel.saturating_sub(1)),
-            KeyCode::Down | KeyCode::Char('j') if n > 0 => reopen(self, marked, (sel + 1).min(n - 1)),
-            KeyCode::Char('g') if n > 0 => reopen(self, marked, 0),
-            KeyCode::Char('G') if n > 0 => reopen(self, marked, n - 1),
-            KeyCode::PageUp if n > 0 => reopen(self, marked, sel.saturating_sub(10)),
-            KeyCode::PageDown if n > 0 => reopen(self, marked, (sel + 10).min(n - 1)),
-            KeyCode::Char(' ') if n > 0 => {
-                let k = key_of(sel);
+            KeyCode::Char('/' | 'f' | 'F') => reopen(self, marked, sel, filter, true),
+            KeyCode::Up | KeyCode::Char('k') if nv > 0 => reopen(self, marked, sel.saturating_sub(1), filter, false),
+            KeyCode::Down | KeyCode::Char('j') if nv > 0 => reopen(self, marked, (sel + 1).min(nv - 1), filter, false),
+            KeyCode::Char('g') if nv > 0 => reopen(self, marked, 0, filter, false),
+            KeyCode::Char('G') if nv > 0 => reopen(self, marked, nv - 1, filter, false),
+            KeyCode::PageUp if nv > 0 => reopen(self, marked, sel.saturating_sub(10), filter, false),
+            KeyCode::PageDown if nv > 0 => reopen(self, marked, (sel + 10).min(nv - 1), filter, false),
+            KeyCode::Char(' ') if nv > 0 => {
+                let k = key_of(visible[sel]);
                 if !marked.remove(&k) {
                     marked.insert(k);
                 }
-                reopen(self, marked, sel);
+                reopen(self, marked, sel, filter, false);
             }
-            KeyCode::Char('a' | 'A') if n > 0 => {
-                marked = (0..n).map(key_of).collect();
-                reopen(self, marked, sel);
+            KeyCode::Char('a' | 'A') if nv > 0 => {
+                for &i in &visible {
+                    marked.insert(key_of(i));
+                }
+                reopen(self, marked, sel, filter, false);
             }
-            KeyCode::Char('n' | 'N') if n > 0 => {
+            KeyCode::Char('n' | 'N') if !students.is_empty() => {
                 marked.clear();
-                reopen(self, marked, sel);
+                reopen(self, marked, sel, filter, false);
             }
             KeyCode::Enter => {
                 for s in &students {
@@ -463,13 +499,13 @@ impl App {
                         return self.err(format!("Could not assign groups: {e}"));
                     }
                 }
-                self.status = Some((
+                self.set_status(
                     format!("Group {group_number}: {} student(s) selected.", marked.len()),
                     true,
-                ));
+                );
                 self.open_project_group_list(group_id, batch_name);
             }
-            _ => reopen(self, marked, sel),
+            _ => reopen(self, marked, sel, filter, false),
         }
     }
 }

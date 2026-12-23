@@ -55,9 +55,9 @@ impl App {
                         .find(|b| b.id == gid)
                         .map(|b| b.name.clone())
                         .unwrap_or_else(|| format!("Batch #{gid}"));
-                    self.modal = Some(Modal::ExportMenu {
-                        title: format!(" Export · {bname} "),
-                        items: vec![
+                    self.open_export_menu(
+                        format!(" Export · {bname} "),
+                        vec![
                             ExportItem {
                                 label: "Marks — CSV",
                                 desc: ".csv",
@@ -84,8 +84,7 @@ impl App {
                                 action: ExportAction::Ff876Form(gid),
                             },
                         ],
-                        sel: 0,
-                    });
+                    );
                 }
             }
             KeyCode::Char('d') => {
@@ -276,11 +275,7 @@ impl App {
                     .as_ref()
                     .map(|h| h.group.name.clone())
                     .unwrap_or_else(|| format!("Batch #{group_id}"));
-                self.modal = Some(Modal::ExportMenu {
-                    title: format!(" Export · {bname} "),
-                    items,
-                    sel: 0,
-                });
+                self.open_export_menu(format!(" Export · {bname} "), items);
             }
             KeyCode::Char('d') => {
                 if let Some(a) = selected_exam {
@@ -366,10 +361,10 @@ impl App {
                 let cur = cs.subject_filter;
                 let subjects = db::load_subjects(&self.conn, gid).unwrap_or_default();
                 if subjects.is_empty() {
-                    self.status = Some((
-                        "No subjects defined for this batch (press u in the Batch Hub).".into(),
+                    self.set_status(
+                        "No subjects defined for this batch (press u in the Batch Hub).",
                         false,
-                    ));
+                    );
                 } else {
                     let mut options: Vec<Option<i64>> = vec![None];
                     options.extend(subjects.iter().map(|s| Some(s.id)));
@@ -387,9 +382,9 @@ impl App {
             }
             KeyCode::Char('x' | 'X') => {
                 let bname = cs.group.name.clone();
-                self.modal = Some(Modal::ExportMenu {
-                    title: format!(" Export · {bname} "),
-                    items: vec![
+                self.open_export_menu(
+                    format!(" Export · {bname} "),
+                    vec![
                         ExportItem {
                             label: "Consolidated Marks — CSV",
                             desc: ".csv",
@@ -431,8 +426,7 @@ impl App {
                             action: ExportAction::Ff876Form(gid),
                         },
                     ],
-                    sel: 0,
-                });
+                );
             }
             _ => {}
         }
@@ -440,11 +434,13 @@ impl App {
 
     // ---- batch view ----
     pub(crate) fn open_view(&mut self, id: i64) {
+        self.remember_grid_undo();
         match Grid::load(&self.conn, id) {
             Ok(Some(mut g)) => {
                 if self.view_sort.is_some() {
                     g.apply_sort(self.view_sort);
                 }
+                self.restore_grid_undo(&mut g);
                 self.grid = Some(g);
                 self.screen = Screen::View;
             }
@@ -497,7 +493,7 @@ impl App {
                             } else {
                                 format!("Imported {count} shared students for batch.")
                             };
-                            self.status = Some((note, true));
+                            self.set_status(note, true);
                         }
                         Err(e) => self.err(format!("Could not save students: {e}")),
                     }
@@ -563,13 +559,13 @@ impl App {
                             }
                             g.pass_marks = val;
                         }
-                        self.status = Some((
+                        self.set_status(
                             match val {
                                 Some(v) => format!("Highlight threshold set: total < {} shown in red.", db::fmt(v)),
                                 None => "Cleared passing threshold.".into(),
                             },
                             true,
-                        ));
+                        );
                     }
                     Err(()) => {
                         self.modal = Some(Modal::PassInput(
@@ -600,6 +596,7 @@ impl App {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 let gid = g.group_id;
+                self.remember_grid_undo();
                 self.grid = None;
                 self.view_sort = None;
                 if let Some(gid) = gid {
@@ -693,7 +690,7 @@ impl App {
                         });
                     }
                     let title = format!(" Export · {} · {} ", g.name, g.exam_name);
-                    self.modal = Some(Modal::ExportMenu { title, items, sel: 0 });
+                    self.open_export_menu(title, items);
                 }
             }
             _ => {}
@@ -734,9 +731,9 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') if n > 0 => reopen(self, sel.saturating_sub(1)),
             KeyCode::Down | KeyCode::Char('j') if n > 0 => reopen(self, (sel + 1).min(n - 1)),
             KeyCode::Char('x' | 'X') => {
-                self.modal = Some(Modal::ExportMenu {
-                    title: " Export Section Results ".into(),
-                    items: vec![
+                self.open_export_menu(
+                    " Export Section Results ".into(),
+                    vec![
                         ExportItem {
                             label: "Section Results — CSV",
                             desc: ".csv",
@@ -758,8 +755,7 @@ impl App {
                             action: ExportAction::SectionResults { group_id, format: ExportFormat::Typst },
                         },
                     ],
-                    sel: 0,
-                });
+                );
             }
             KeyCode::Char('e' | 'E') => {
                 if let Ok(pid) = db::profile_id_for_group(&self.conn, group_id) {

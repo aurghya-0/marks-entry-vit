@@ -193,10 +193,10 @@ impl App {
                             self.grid = Some(g);
                             self.screen = Screen::Entry;
                             let subj = if subject.is_empty() { String::new() } else { format!(" · {subject}") };
-                            self.status = Some((
+                            self.set_status(
                                 format!("Created {} assessment \"{exam_name}\"{subj} with shared roster.", exam_type.label()),
                                 true,
-                            ));
+                            );
                             if want_per_q_max {
                                 self.open_exam_settings(0);
                             }
@@ -313,14 +313,14 @@ impl App {
                     }
                     g.max_marks = vals.clone();
                 }
-                self.status = Some((
+                self.set_status(
                     if vals.iter().all(|m| m.is_none()) {
-                        "Cleared per-question max marks.".into()
+                        "Cleared per-question max marks."
                     } else {
-                        "Saved per-question max marks.".into()
+                        "Saved per-question max marks."
                     },
                     true,
-                ));
+                );
             }
             _ => self.modal = Some(Modal::MaxMarks { target_id, fields, focus, error: None }),
         }
@@ -381,14 +381,14 @@ impl App {
                     }
                     g.co_map = vals.clone();
                 }
-                self.status = Some((
+                self.set_status(
                     if vals.iter().all(|c| c.is_none()) {
-                        "Cleared CO mapping.".into()
+                        "Cleared CO mapping."
                     } else {
-                        "Saved CO mapping per question.".into()
+                        "Saved CO mapping per question."
                     },
                     true,
-                ));
+                );
             }
             _ => self.modal = Some(Modal::CoMap { fields, focus, error: None }),
         }
@@ -626,7 +626,7 @@ impl App {
                     g.pass_marks = pass_val;
                 }
                 self.modal = None;
-                self.status = Some(("Saved exam settings (max, weight, pass, CO map).".into(), true));
+                self.set_status("Saved exam settings (max, weight, pass, CO map).", true);
             }
             _ => reopen(self, s),
         }
@@ -668,7 +668,7 @@ impl App {
                 }
             }
         }
-        self.status = Some((format!("CO attainment target set to ≥ {}%.", db::fmt(val)), true));
+        self.set_status(format!("CO attainment target set to ≥ {}%.", db::fmt(val)), true);
     }
 
     pub(super) fn key_co_target_modal(&mut self, key: KeyEvent, mut buf: String, _err: Option<String>) {

@@ -8,8 +8,10 @@ pub(super) fn draw_manager_list(
     sel: usize,
     empty: &str,
     hint: &str,
+    app: &App,
 ) {
-    let box_h = (entries.len().max(1) as u16 + 6).min(f.area().height);
+    let entry_len = entries.len();
+    let box_h = (entry_len.max(1) as u16 + 6).min(f.area().height);
     let area = centered(f.area(), 64, box_h);
     f.render_widget(Clear, area);
     let outer = Block::bordered()
@@ -34,6 +36,18 @@ pub(super) fn draw_manager_list(
         let list = List::new(items).highlight_symbol("▶ ").highlight_style(hl());
         let mut st = ListState::default().with_selected(Some(sel));
         f.render_stateful_widget(list, list_rect, &mut st);
+        let offset = st.offset();
+        let visible = list_rect.height as usize;
+        for i in 0..visible {
+            let idx = offset + i;
+            if idx >= entry_len {
+                break;
+            }
+            app.register_hit(
+                Rect::new(list_rect.x, list_rect.y + i as u16, list_rect.width, 1),
+                HitTarget::ModalRow(idx),
+            );
+        }
     }
     f.render_widget(
         Paragraph::new(Line::styled(hint.to_string(), Style::new().fg(pal().muted))),
@@ -320,6 +334,7 @@ pub(super) fn draw_palette(
     sel: usize,
     commands: &[PaletteCommand],
     filtered: &[usize],
+    app: &App,
 ) {
     let rows = filtered.len().min(10) as u16;
     let area = centered(f.area(), 66, rows + 6);
@@ -362,6 +377,18 @@ pub(super) fn draw_palette(
         let list = List::new(items).highlight_symbol("▶ ").highlight_style(hl());
         let mut st = ListState::default().with_selected(Some(sel.min(filtered.len() - 1)));
         f.render_stateful_widget(list, list_rect, &mut st);
+        let offset = st.offset();
+        let visible = list_rect.height as usize;
+        for i in 0..visible {
+            let idx = offset + i;
+            if idx >= filtered.len() {
+                break;
+            }
+            app.register_hit(
+                Rect::new(list_rect.x, list_rect.y + i as u16, list_rect.width, 1),
+                HitTarget::ModalRow(idx),
+            );
+        }
     }
     f.render_widget(
         Paragraph::new(Line::styled(

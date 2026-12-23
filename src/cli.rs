@@ -241,7 +241,7 @@ pub fn apply(app: &mut App, cmd: Cli) -> Result<(), String> {
                 app.student_view.typing_lookup = false;
             } else {
                 let msg = format!("No student found matching \"{}\".", app.student_view.lookup.trim());
-                app.status = Some((msg, false));
+                app.set_status(msg, false);
             }
         }
     }

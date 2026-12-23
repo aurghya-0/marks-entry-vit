@@ -108,6 +108,8 @@ impl App {
                 add("Exam settings", "max marks, weight, pass, CO map", &[(Char('m'), ctrl)]);
                 add("CO mapping", "", &[(Char('o'), ctrl)]);
                 add("Group mark", "fill a mark for a group", &[(Char('g'), ctrl)]);
+                add("Next empty mark", "jump to the next unfilled cell", &[(Char('f'), ctrl)]);
+                add("Fill question column", "apply one mark to every student for this question", &[(Char('l'), ctrl)]);
                 add("Save CSV", "", &[(Char('s'), ctrl)]);
                 add("Add row", "", &[(Char('n'), ctrl)]);
                 add("Delete row", "", &[(Char('d'), ctrl)]);
@@ -143,6 +145,9 @@ impl App {
             }
             Screen::Stats => add("Back", "", &[(Esc, none)]),
             Screen::Setup => {}
+        }
+        if self.screen != Screen::Setup {
+            add("Show help", "all shortcuts for this screen", &[(Char('?'), none)]);
         }
         v
     }

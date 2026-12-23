@@ -8,7 +8,246 @@ use super::modals::{draw_exam_settings, draw_fields_modal, draw_input_modal, dra
 use super::stats::draw_stats;
 use super::student::{draw_query, draw_student};
 
+fn draw_help_modal(f: &mut Frame, app: &App, scroll: usize) {
+    let area = centered(f.area(), 76, f.area().height.saturating_sub(4).max(10));
+    f.render_widget(Clear, area);
+    let outer = Block::bordered()
+        .title(format!(" {} Help · {screen_name} ", icon("❓", "?"), screen_name = screen_title(app)))
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(pal().accent))
+        .padding(Padding::horizontal(1));
+    let inner = outer.inner(area);
+    f.render_widget(outer, area);
+    let [list_rect, hint_rect] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let push_section = |lines: &mut Vec<Line<'static>>, title: &str, items: &[(&str, &str)]| {
+        if !lines.is_empty() {
+            lines.push(Line::raw(""));
+        }
+        lines.push(Line::styled(title.to_string(), Style::new().fg(pal().accent).bold()));
+        for (key, desc) in items {
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {key:<14}"), Style::new().fg(pal().accent_alt).bold()),
+                Span::styled((*desc).to_string(), Style::new().fg(pal().fg)),
+            ]));
+        }
+    };
+
+    push_section(
+        &mut lines,
+        "Everywhere",
+        &[
+            ("?", "Show this help"),
+            (":", "Searchable command palette for this screen"),
+            ("Ctrl+C", "Quit (asks for confirmation)"),
+            ("↑↓ / j k", "Move selection or cursor"),
+            ("PgUp / PgDn", "Page through long lists and grids"),
+            ("g / G", "Jump to first / last row"),
+            ("Mouse", "Click rows and cells; wheel scrolls lists"),
+            ("Paste", "Ctrl+V / bracketed paste fills blocks and fields"),
+            ("Esc", "Back or cancel"),
+        ],
+    );
+    let (screen_keys, screen_items): (&str, &[(&str, &str)]) = match app.screen {
+        Screen::Menu => (
+            "Main menu",
+            &[
+                ("n", "Create a new batch"),
+                ("v", "View saved batches"),
+                ("m / /", "Open marks query"),
+                ("s", "Look up a student marksheet"),
+                ("t", "Toggle light / dark theme"),
+                ("q", "Quit"),
+            ],
+        ),
+        Screen::Setup => (
+            "New entry",
+            &[
+                ("Tab / ↑↓", "Move between fields"),
+                ("Enter", "Next field / submit"),
+                ("Paste", "Paste text or a roster path into the focused field"),
+                ("Esc", "Back to the menu"),
+            ],
+        ),
+        Screen::Entry => (
+            "Marks entry",
+            &[
+                ("Arrows / Tab", "Move between cells"),
+                ("Type", "Replace the selected cell (F2 appends instead)"),
+                ("A", "Mark the selected student absent"),
+                ("Ctrl+Z", "Undo the last cell, row or paste change"),
+                ("Ctrl+V / paste", "Paste a block from a spreadsheet (TSV/CSV)"),
+                ("Ctrl+F", "Jump to the next empty mark"),
+                ("Ctrl+L", "Fill the selected question column"),
+                ("Ctrl+M / Ctrl+O", "Exam settings / CO mapping"),
+                ("Ctrl+G", "Fill a project group's mark"),
+                ("Ctrl+N / Ctrl+D", "Add / delete a row"),
+                ("Ctrl+S", "Validate everything and write the CSV"),
+                ("[ / ]", "Jump between sections"),
+                ("Esc", "Back to assessment details"),
+            ],
+        ),
+        Screen::List => (
+            "Saved batches",
+            &[
+                ("Enter", "Open the selected batch hub"),
+                ("c", "Consolidated marks"),
+                ("/ / f", "Marks query"),
+                ("i", "Import a shared roster"),
+                ("x", "Export menu"),
+                ("d", "Delete the selected batch"),
+            ],
+        ),
+        Screen::Batch => (
+            "Batch assessment hub",
+            &[
+                ("Enter", "Open the selected assessment"),
+                ("n", "Add an assessment"),
+                ("c", "Consolidated marks"),
+                ("r", "Section & project group results"),
+                ("a", "Combined CO attainment"),
+                ("u", "Manage batch (roster, sections, subjects, groups, students, profile)"),
+                ("x", "Export menu"),
+                ("d", "Delete the selected assessment"),
+            ],
+        ),
+        Screen::View => (
+            "Assessment details",
+            &[
+                ("Enter", "Edit marks"),
+                ("s", "Selected student's marksheet"),
+                ("e", "Edit exam info inline"),
+                ("m / w / p / c", "Max marks / weight / pass / CO map"),
+                ("a", "CO attainment"),
+                ("v", "Statistics"),
+                ("r / t", "Sort by roll / total"),
+                ("[ / ]", "Previous / next assessment"),
+                (", / .", "Previous / next section"),
+                ("i", "Import roster"),
+                ("/ / f", "Marks query"),
+                ("x", "Export menu"),
+            ],
+        ),
+        Screen::Consolidated => (
+            "Consolidated marks",
+            &[
+                ("r / t", "Sort by roll / total"),
+                ("f", "Filter by subject"),
+                ("p", "Set passing threshold"),
+                ("e", "Edit profile / grade bands"),
+                ("a", "Combined CO attainment"),
+                ("v", "Statistics"),
+                ("x", "Export menu"),
+            ],
+        ),
+        Screen::Attainment => (
+            "CO attainment",
+            &[
+                ("↑↓", "Select a CO row"),
+                ("← / → or - / +", "Change target percentage in 5% steps"),
+                ("t", "Type a target percentage"),
+                ("c / m", "CO mapping / max marks (assessment only)"),
+                ("x", "Export menu"),
+            ],
+        ),
+        Screen::Query => (
+            "Marks query",
+            &[
+                ("Tab / Shift+Tab", "Next / previous filter"),
+                ("← / → / Space", "Change the focused option"),
+                ("Delete", "Clear the focused filter"),
+                ("Ctrl+R", "Reset all filters"),
+                ("Enter", "Open the selected record's assessment"),
+                ("s", "Selected student's marksheet"),
+                ("Ctrl+X", "Export matching rows"),
+            ],
+        ),
+        Screen::Student => (
+            "Student marksheet",
+            &[
+                ("Enter", "Look up the typed roll / PRN / name"),
+                ("/", "Focus the lookup field"),
+                ("← / →", "Previous / next matching student"),
+                ("↑↓", "Scroll through questions"),
+                ("x", "Export this marksheet"),
+                ("Esc", "Clear lookup / back"),
+            ],
+        ),
+        Screen::Stats => ("Statistics", &[("Esc / q", "Back to the previous screen")]),
+    };
+    push_section(&mut lines, screen_keys, screen_items);
+    if app.student_view.typing_lookup && app.screen == Screen::Student {
+        lines.push(Line::styled(
+            "  Typing lookup: Enter searches, Esc clears.",
+            Style::new().fg(pal().muted),
+        ));
+    }
+    if app.screen == Screen::Attainment && matches!(app.attain_mode, AttainMode::Combined { .. }) {
+        lines.push(Line::styled(
+            "  Combined mode: c and m are available from an assessment screen.",
+            Style::new().fg(pal().muted),
+        ));
+    }
+    if !app.message_history().is_empty() {
+        let items: Vec<(&str, String)> = app
+            .message_history()
+            .iter()
+            .rev()
+            .take(6)
+            .map(|(msg, ok)| (if *ok { "ok" } else { "err" }, msg.clone()))
+            .collect();
+        if !lines.is_empty() {
+            lines.push(Line::raw(""));
+        }
+        lines.push(Line::styled("Recent messages".to_string(), Style::new().fg(pal().accent).bold()));
+        for (kind, msg) in items.into_iter().rev() {
+            let (marker, style) = if kind == "ok" {
+                (icon("✓", "+"), Style::new().fg(pal().pass_fg))
+            } else {
+                (icon("✗", "!"), Style::new().fg(pal().fail_fg))
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {marker} "), style.bold()),
+                Span::styled(msg, Style::new().fg(pal().fg)),
+            ]));
+        }
+    }
+
+    let visible = list_rect.height as usize;
+    let max_scroll = lines.len().saturating_sub(visible);
+    let off = scroll.min(max_scroll);
+    let shown: Vec<Line<'static>> = lines.iter().skip(off).take(visible).cloned().collect();
+    f.render_widget(Paragraph::new(shown), list_rect);
+    let mut hint = "↑↓ / PgUp / PgDn scroll · Esc / Enter close".to_string();
+    if off < max_scroll {
+        hint.push_str(&format!(" · {} more below", max_scroll - off));
+    }
+    f.render_widget(
+        Paragraph::new(Line::styled(hint, Style::new().fg(pal().muted))),
+        hint_rect,
+    );
+}
+
+fn screen_title(app: &App) -> &'static str {
+    match app.screen {
+        Screen::Menu => "Main menu",
+        Screen::Setup => "New entry",
+        Screen::Entry => "Enter marks",
+        Screen::List => "Saved batches",
+        Screen::Batch => "Batch assessments",
+        Screen::View => "Assessment details",
+        Screen::Consolidated => "Consolidated marks",
+        Screen::Attainment => "CO attainment",
+        Screen::Query => "Marks query",
+        Screen::Student => "Student marksheet",
+        Screen::Stats => "Statistics",
+    }
+}
+
 pub fn draw(f: &mut Frame, app: &mut App) {
+    app.hits.borrow_mut().clear();
     let student_help: &[(&str, &str)] = if app.student_view.typing_lookup {
         &[("Enter", "show marksheet"), ("Esc", "back")]
     } else {
@@ -28,19 +267,24 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("Enter", "open"),
             ("n/v/m/s", "jump"),
             ("t", "theme"),
+            ("?", "help"),
             ("q", "quit"),
         ],
         Screen::Setup => &[("Tab/↑↓", "field"), ("Enter", "next/start"), ("Esc", "back")],
         Screen::Entry => &[
             ("←↑↓→", "move"),
             ("A", "absent"),
-            ("[ ]", "section"),
+            ("F2", "edit"),
             ("Ctrl+Z", "undo"),
+            ("Ctrl+F", "empty"),
+            ("Ctrl+L", "fill"),
             ("Ctrl+M", "max"),
             ("Ctrl+O", "COs"),
             ("Ctrl+G", "group"),
             ("Ctrl+S", "CSV"),
-            ("Ctrl+N/+D", "row"),
+            ("Ctrl+N/D", "row"),
+            ("[ ]", "section"),
+            ("?", "help"),
             ("Esc", "back"),
         ],
         Screen::List => &[
@@ -51,6 +295,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("i", "roster"),
             ("x", "export"),
             ("d", "delete"),
+            ("?", "help"),
             ("Esc", "back"),
         ],
         Screen::Batch => &[
@@ -63,6 +308,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("u", "manage"),
             ("x", "export"),
             ("d", "delete"),
+            ("?", "help"),
             ("Esc", "back"),
         ],
         Screen::View => &[
@@ -78,6 +324,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("v", "stats"),
             ("i", "import"),
             ("x", "export"),
+            ("?", "help"),
             ("Esc", "back"),
         ],
         Screen::Consolidated => &[
@@ -89,11 +336,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("a", "COs"),
             ("v", "stats"),
             ("x", "export"),
+            ("?", "help"),
             ("Esc", "back"),
         ],
         Screen::Attainment => {
             if matches!(app.attain_mode, AttainMode::Combined { .. }) {
-                &[("←→/t", "target %"), ("↑↓", "select"), ("x", "export"), ("Esc", "back")]
+                &[("←→/t", "target %"), ("↑↓", "select"), ("x", "export"), ("?", "help"), ("Esc", "back")]
             } else {
                 &[
                     ("c", "map COs"),
@@ -101,6 +349,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     ("←→/t", "target %"),
                     ("↑↓", "select"),
                     ("x", "export"),
+                    ("?", "help"),
                     ("Esc", "back"),
                 ]
             }
@@ -113,10 +362,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             ("s", "marksheet"),
             ("Ctrl+X", "export"),
             ("Ctrl+R", "reset"),
+            ("?", "help"),
             ("Esc", "back"),
         ],
         Screen::Student => student_help,
-        Screen::Stats => &[("Esc", "back"), ("q", "back")],
+        Screen::Stats => &[("Esc", "back"), ("?", "help"), ("q", "back")],
         }
     };
     let footer_help = help_lines(help_items, f.area().width.saturating_sub(1) as usize, 2);
@@ -190,7 +440,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     Paragraph::new(vec![
                         Line::raw(t.as_str()),
                         Line::raw(""),
-                        Line::styled("Press any key", Style::new().fg(pal().muted)),
+                        Line::styled("Esc / Enter to close", Style::new().fg(pal().muted)),
                     ])
                     .wrap(Wrap { trim: true })
                     .block(
@@ -257,6 +507,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     .highlight_style(hl());
                 let mut st = ListState::default().with_selected(Some(*sel));
                 f.render_stateful_widget(list, list_rect, &mut st);
+                let offset = st.offset();
+                let visible = list_rect.height as usize;
+                for i in 0..visible {
+                    let idx = offset + i;
+                    if idx >= items.len() {
+                        break;
+                    }
+                    app.register_hit(
+                        Rect::new(list_rect.x, list_rect.y + i as u16, list_rect.width, 1),
+                        HitTarget::ModalRow(idx),
+                    );
+                }
                 f.render_widget(
                     Paragraph::new(Line::styled(
                         "↑↓/1-9 select   Enter export   Esc cancel",
@@ -357,6 +619,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     *sel,
                     "No sections yet. Press a to add one (e.g. S1: 21BCE001 – 21BCE030).",
                     "a add   e/Enter edit   d delete   ↑↓ select   Esc close",
+                    app,
                 );
             }
             Modal::SectionInput { fields, focus, error, .. } => draw_fields_modal(
@@ -391,6 +654,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     *sel,
                     "No subjects yet. Press a to add one (name + code).",
                     "a add   e/Enter edit   d delete   ↑↓ select   Esc close",
+                    app,
                 );
             }
             Modal::SubjectInput { fields, focus, error, .. } => draw_fields_modal(
@@ -402,9 +666,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 error.as_deref(),
                 "Tab/↑↓ field   Enter save   Esc cancel",
             ),
-            Modal::StudentList { students, sel, .. } => {
-                let entries = students
+            Modal::StudentList { students, sel, filter, filtering, .. } => {
+                let visible = student_matches(students, filter);
+                let entries = visible
                     .iter()
+                    .map(|&i| &students[i])
                     .map(|s| {
                         Line::from(vec![
                             Span::styled(
@@ -419,13 +685,27 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                         ])
                     })
                     .collect();
+                let hint = if *filtering {
+                    format!("Filter: {}▏   Enter keep · Esc clear", filter)
+                } else if filter.is_empty() {
+                    "a add · e/Enter edit · d delete · / filter · ↑↓ select · Esc close".to_string()
+                } else {
+                    format!("Filter: \"{filter}\" · / edit · a add · e edit · d delete · Esc close")
+                };
                 draw_manager_list(
                     f,
-                    " Students ",
+                    &format!(" Students · {}/{} ", visible.len(), students.len()),
                     entries,
                     *sel,
-                    "No students yet. Press a to add one (or import a roster with u → 1).",
-                    "a add   e/Enter edit   d delete   ↑↓ select   Esc close",
+                    if students.is_empty() {
+                        "No students yet. Press a to add one (or import a roster with u → 1)."
+                    } else if visible.is_empty() {
+                        "No students match this filter. Press / to edit or Esc to clear."
+                    } else {
+                        ""
+                    },
+                    &hint,
+                    app,
                 );
             }
             Modal::StudentInput { edit_roll, fields, focus, error, .. } => {
@@ -470,10 +750,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     *sel,
                     "",
                     "Enter/1-6 open   ↑↓ select   Esc close",
+                    app,
                 );
             }
             Modal::CommandPalette { input, sel, commands, filtered } => {
-                draw_palette(f, input, *sel, commands, filtered);
+                draw_palette(f, input, *sel, commands, filtered, app);
             }
             Modal::ProjectGroupList { batch_name, groups, sel, .. } => {
                 let entries = groups
@@ -503,6 +784,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     *sel,
                     "No project groups yet. Press a to add one (group number + project title).",
                     "a add   A assign students   e/Enter edit   d delete   ↑↓ select   Esc close",
+                    app,
                 );
             }
             Modal::ProjectGroupInput { fields, focus, error, .. } => draw_fields_modal(
@@ -514,9 +796,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 error.as_deref(),
                 "Tab/↑↓ field   Enter save   Esc cancel",
             ),
-            Modal::GroupAssign { group_number, students, current, marked, sel, .. } => {
-                let entries = students
+            Modal::GroupAssign { group_number, students, current, marked, sel, filter, filtering, .. } => {
+                let visible = student_matches(students, filter);
+                let entries = visible
                     .iter()
+                    .map(|&i| &students[i])
                     .map(|s| {
                         let key = s.roll_number.trim().to_ascii_lowercase();
                         let checked = marked.contains(&key);
@@ -541,13 +825,27 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                         Line::from(spans)
                     })
                     .collect();
+                let hint = if *filtering {
+                    format!("Filter: {}▏   Enter keep · Esc clear", filter)
+                } else if filter.is_empty() {
+                    "Space toggle · a all · n none · / filter · ↑↓ select · Enter save · Esc cancel".to_string()
+                } else {
+                    format!("Filter: \"{filter}\" · / edit · Space toggle · a visible · n none · Enter save")
+                };
                 draw_manager_list(
                     f,
-                    &format!(" {} Assign Students to Group {group_number} ", icon("👥", "@")),
+                    &format!(" Assign Students to Group {group_number} · {}/{} ", visible.len(), students.len()),
                     entries,
                     *sel,
-                    "No students to assign yet. Import a roster first.",
-                    "Space toggle · a all · n none · ↑↓ select · Enter save · Esc cancel",
+                    if students.is_empty() {
+                        "No students to assign yet. Import a roster first."
+                    } else if visible.is_empty() {
+                        "No students match this filter. Press / to edit or Esc to clear."
+                    } else {
+                        ""
+                    },
+                    &hint,
+                    app,
                 );
             }
             Modal::GroupMark { group_number, question, value, error } => draw_input_modal(
@@ -559,6 +857,16 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 "Adjust individual students afterwards in the grid.",
                 "Enter apply   Delete clear   Esc cancel",
             ),
+            Modal::FillColumn { question, value, error } => draw_input_modal(
+                f,
+                &format!(" {} Fill Q{question} · Whole Column ", icon("📝", "=")),
+                "Mark applied to every non-absent student for this question:",
+                value,
+                error.as_deref(),
+                "Blank clears the column. Undo with Ctrl+Z in Entry.",
+                "Enter apply   Delete clear   Esc cancel",
+            ),
+            Modal::Help { scroll } => draw_help_modal(f, app, *scroll),
             Modal::AddAssessment { default_students, has_roster, fields, focus, error, .. } => {
                 let area = centered(f.area(), 64, 25);
                 f.render_widget(Clear, area);
@@ -739,6 +1047,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     .highlight_style(hl());
                 let mut st = ListState::default().with_selected(Some(*sel));
                 f.render_stateful_widget(list, list_rect, &mut st);
+                let offset = st.offset();
+                let visible = list_rect.height as usize;
+                for i in 0..visible {
+                    let idx = offset + i;
+                    if idx >= 4 {
+                        break;
+                    }
+                    app.register_hit(
+                        Rect::new(list_rect.x, list_rect.y + i as u16, list_rect.width, 1),
+                        HitTarget::ModalRow(idx),
+                    );
+                }
                 f.render_widget(
                     Paragraph::new(Line::styled(
                         "↑↓ select   Space customise   Enter export   Esc cancel",
@@ -788,6 +1108,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     "Space/r/p toggle   ↑↓ select   Enter export   Esc cancel",
                     Style::new().fg(pal().muted),
                 ));
+                app.register_hit(Rect::new(inner.x, inner.y + 2, inner.width, 1), HitTarget::ModalRow(0));
+                app.register_hit(Rect::new(inner.x, inner.y + 4, inner.width, 1), HitTarget::ModalRow(1));
                 f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
             }
             Modal::Ff876Preview { batch_name, meta, .. } => {
@@ -869,6 +1191,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     *sel,
                     "No profiles yet. Press a to create one (e.g. Semester 5).",
                     "a add   e edit   d delete   Enter use for this batch   ↑↓ select   Esc close",
+                    app,
                 );
             }
             Modal::ProfileInput { fields, focus, error, .. } => draw_fields_modal(
@@ -934,6 +1257,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                     *sel,
                     "No students or sections to summarize yet.",
                     "x export   e profile/grades   ↑↓ select   Esc close",
+                    app,
                 );
             }
         }

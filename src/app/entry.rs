@@ -1,5 +1,6 @@
 use crate::db;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::HashSet;
 use super::*;
 impl App {
     // ---- menu ----
@@ -15,7 +16,7 @@ impl App {
                 let light = !crate::ui::is_light();
                 crate::ui::set_light(light);
                 let _ = db::set_setting(&self.conn, "theme", if light { "light" } else { "dark" });
-                self.status = Some((format!("Theme: {}.", if light { "light" } else { "dark" }), true));
+                self.set_status(format!("Theme: {}.", if light { "light" } else { "dark" }), true);
             }
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Enter => match self.menu_sel {
@@ -164,7 +165,7 @@ impl App {
                         let student_count = g.cells.len();
                         self.grid = Some(g);
                         self.screen = Screen::Entry;
-                        self.status = Some((format!("Pre-filled {student_count} roll numbers from file."), true));
+                        self.set_status(format!("Pre-filled {student_count} roll numbers from file."), true);
                         if want_per_q_max {
                             self.open_exam_settings(0);
                         }
@@ -216,6 +217,14 @@ impl App {
             self.open_group_mark();
             return;
         }
+        if ctrl && key.code == KeyCode::Char('f') {
+            self.jump_next_empty();
+            return;
+        }
+        if ctrl && key.code == KeyCode::Char('l') {
+            self.open_fill_column();
+            return;
+        }
         // In a marks cell: `A` marks the student absent; typing or deleting on an absent row clears that.
         if let Some(g) = self.grid.as_ref() {
             if g.is_mark_col(g.col) {
@@ -240,14 +249,11 @@ impl App {
         );
         if navigates && g.col == 0 {
             if let Some(other) = g.duplicate_of(g.row) {
-                self.status = Some((
-                    format!(
-                        "Roll number {} is already used in row {}. Change it to continue.",
-                        g.cells[g.row][0].trim(),
-                        other + 1
-                    ),
+                let roll = g.cells[g.row][0].trim().to_string();
+                self.set_status(
+                    format!("Roll number {roll} is already used in row {}. Change it to continue.", other + 1),
                     false,
-                ));
+                );
                 return;
             }
         }
@@ -255,16 +261,17 @@ impl App {
             let q = g.col - 1;
             if g.is_over_max(g.row, q) {
                 let max = g.max_for(q).unwrap_or(0.0);
-                self.status = Some((
+                let row = g.row;
+                let val = g.cells[g.row][g.col].trim().to_string();
+                self.set_status(
                     format!(
-                        "Row {}: Q{} mark {} exceeds max ({}). Fix or Ctrl+Z to undo.",
-                        g.row + 1,
+                        "Row {}: Q{} mark {val} exceeds max ({}). Fix or Ctrl+Z to undo.",
+                        row + 1,
                         q + 1,
-                        g.cells[g.row][g.col].trim(),
                         db::fmt(max)
                     ),
                     false,
-                ));
+                );
                 return;
             }
         }
@@ -289,6 +296,13 @@ impl App {
                 self.delete_current_row();
                 return;
             }
+            KeyCode::F(2) => {
+                if g.col == 0 || g.is_mark_col(g.col) || Some(g.col) == g.group_col() {
+                    g.begin_cell_append();
+                    self.set_status("Editing existing value — type to append.", true);
+                }
+                return;
+            }
             KeyCode::Up => g.row = g.row.saturating_sub(1),
             KeyCode::Down => g.row = (g.row + 1).min(g.cells.len() - 1),
             KeyCode::Left => g.col = g.col.saturating_sub(1),
@@ -307,10 +321,12 @@ impl App {
             KeyCode::BackTab => g.retreat(),
             KeyCode::Backspace => {
                 g.begin_cell_edit();
+                g.edit_fresh = false;
                 g.cells[g.row][g.col].pop();
             }
             KeyCode::Delete => {
                 g.begin_cell_edit();
+                g.edit_fresh = false;
                 g.cells[g.row][g.col].clear();
             }
             KeyCode::Char(c) if !ctrl => {
@@ -336,12 +352,12 @@ impl App {
                 g.col = c;
                 let col_name = if c == 0 { "Roll".to_string() } else { format!("Q{c}") };
                 self.commit_cell(r, c);
-                self.status = Some((format!("Undid edit in row {}, {col_name}.", r + 1), true));
+                self.set_status(format!("Undid edit in row {}, {col_name}.", r + 1), true);
                 return;
             }
         }
         let Some(op) = g.undo_stack.pop() else {
-            self.status = Some(("Nothing to undo.".into(), false));
+            self.set_status("Nothing to undo.", false);
             return;
         };
         match op {
@@ -352,7 +368,7 @@ impl App {
                     g.col = col;
                     let col_name = if col == 0 { "Roll".to_string() } else { format!("Q{col}") };
                     self.commit_cell(row, col);
-                    self.status = Some((format!("Undid edit in row {}, {col_name}.", row + 1), true));
+                    self.set_status(format!("Undid edit in row {}, {col_name}.", row + 1), true);
                 }
             }
             UndoOp::Absent { row, prev_marks, was_absent } => {
@@ -375,7 +391,7 @@ impl App {
                             }
                         }
                     }
-                    self.status = Some((format!("Undid absent change in row {}.", row + 1), true));
+                    self.set_status(format!("Undid absent change in row {}.", row + 1), true);
                 }
             }
             UndoOp::InsertRow { at } => {
@@ -390,8 +406,57 @@ impl App {
                         g.row = g.row.min(g.cells.len() - 1);
                         g.apply_sort(None);
                     }
-                    self.status = Some((format!("Undid row {} insertion.", at + 1), true));
+                    self.set_status(format!("Undid row {} insertion.", at + 1), true);
                 }
+            }
+            UndoOp::Paste { changes } => {
+                if changes.is_empty() {
+                    return;
+                }
+                let affected_rows: HashSet<usize> = changes.iter().map(|(r, _, _)| *r).collect();
+                let (id, absent_updates, commits) = {
+                    let Some(g) = self.grid.as_mut() else { return };
+                    for (r, c, prev) in changes.iter() {
+                        if *r < g.cells.len() && *c < g.ncols() {
+                            g.cells[*r][*c] = prev.clone();
+                        }
+                    }
+                    let id = g.id;
+                    let nq = g.nq;
+                    let mut absent_updates = Vec::new();
+                    let mut commits = Vec::new();
+                    for &ri in &affected_rows {
+                        let full_row = (1..=nq).all(|q| changes.iter().any(|(r, c, _)| *r == ri && *c == q));
+                        let is_abs = g.is_absent(ri);
+                        if full_row {
+                            absent_updates.push((ri, is_abs));
+                        }
+                        for (r, c, _) in changes.iter().filter(|(r, _, _)| *r == ri) {
+                            let keeps_marks_out_of_db = is_abs && g.is_mark_col(*c);
+                            if !keeps_marks_out_of_db
+                                && commits.iter().all(|&(cr, cc)| !(cr == *r && cc == *c))
+                            {
+                                commits.push((*r, *c));
+                            }
+                        }
+                    }
+                    (id, absent_updates, commits)
+                };
+                if let Some(id) = id {
+                    for (ri, abs) in absent_updates {
+                        let _ = db::set_absent(&self.conn, id, ri, abs);
+                    }
+                    for (r, c) in commits {
+                        self.commit_cell(r, c);
+                    }
+                }
+                if let Some(&(r, c, _)) = changes.first() {
+                    if let Some(g) = self.grid.as_mut() {
+                        g.row = g.order.iter().position(|&ri| ri == r).unwrap_or(0);
+                        g.col = c;
+                    }
+                }
+                self.set_status("Undid pasted edits.", true);
             }
             UndoOp::DeleteRow { at, row_data, was_absent } => {
                 let id = g.id;
@@ -420,7 +485,7 @@ impl App {
                         }
                     }
                 }
-                self.status = Some((format!("Restored deleted row {}.", at + 1), true));
+                self.set_status(format!("Restored deleted row {}.", at + 1), true);
             }
         }
     }
@@ -491,6 +556,9 @@ impl App {
         if let Err(e) = res {
             return self.err(format!("Could not save to the database: {e}"));
         }
+        if self.status.as_ref().is_some_and(|(_, ok)| !*ok) {
+            self.clear_status();
+        }
         if Some(col) == group_col {
             let key = roll.trim().to_ascii_lowercase();
             if key.is_empty() {
@@ -515,10 +583,10 @@ impl App {
                     .as_ref()
                     .is_some_and(|g| !g.project_groups.iter().any(|p| p.number == text));
             if unknown {
-                self.status = Some((
+                self.set_status(
                     format!("Group {text} has no project title yet. Add it with u in the Batch Hub."),
                     false,
-                ));
+                );
             }
         }
     }
@@ -590,7 +658,7 @@ impl App {
             Err(e) => (format!("CSV export failed: {e}"), false),
         };
         self.open_view(id);
-        self.status = Some(msg);
+        self.set_status(msg.0, msg.1);
     }
 
     pub(super) fn leave_entry(&mut self) {
@@ -610,7 +678,7 @@ impl App {
             }
             Some(id) => {
                 self.open_view(id);
-                self.status = Some(("Progress is saved in the database. Press e to keep editing.".into(), true));
+                self.set_status("Progress is saved in the database. Press e to keep editing.", true);
             }
             None => {
                 self.grid = None;
@@ -622,18 +690,153 @@ impl App {
 
     // ---- group marks ----
 
+    /// Ctrl+F: moves to the next empty marks cell, wrapping around the grid.
+    pub(super) fn jump_next_empty(&mut self) {
+        if let Some(g) = self.grid.as_mut() {
+            g.flush_cell_edit();
+        }
+        self.commit_current();
+        let Some(g) = self.grid.as_ref() else { return };
+        let (row, col) = (g.row, g.col);
+        match g.next_empty_after(row, col) {
+            Some((r, c)) => {
+                if let Some(g) = self.grid.as_mut() {
+                    g.row = r;
+                    g.col = c;
+                }
+                self.set_status(format!("Next empty cell: row {}, Q{c}.", r + 1), true);
+            }
+            None => self.set_status("All marks are filled in.", true),
+        }
+    }
+
+    /// Ctrl+L: opens the fill-column prompt for the current question.
+    pub(super) fn open_fill_column(&mut self) {
+        if let Some(g) = self.grid.as_mut() {
+            g.flush_cell_edit();
+        }
+        self.commit_current();
+        let Some(g) = self.grid.as_ref() else { return };
+        if !g.is_mark_col(g.col) {
+            self.set_status("Put the cursor on a marks cell first.", false);
+            return;
+        }
+        let value = g.cells[g.row][g.col].clone();
+        self.modal = Some(Modal::FillColumn { question: g.col, value, error: None });
+    }
+
+    pub(super) fn key_fill_column(
+        &mut self,
+        key: KeyEvent,
+        question: usize,
+        mut value: String,
+        _err: Option<String>,
+    ) {
+        let reopen = |this: &mut Self, value: String, error: Option<String>| {
+            this.modal = Some(Modal::FillColumn { question, value, error });
+        };
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Backspace => {
+                value.pop();
+                reopen(self, value, None);
+            }
+            KeyCode::Delete => {
+                value.clear();
+                reopen(self, value, None);
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && value.len() < 8
+                    && (c.is_ascii_digit() || (c == '.' && !value.contains('.'))) =>
+            {
+                value.push(c);
+                reopen(self, value, None);
+            }
+            KeyCode::Enter => {
+                let parsed = if value.trim().is_empty() {
+                    Ok(None)
+                } else {
+                    value
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| *v >= 0.0 && v.is_finite())
+                        .map(Some)
+                        .ok_or(())
+                };
+                let Ok(marks) = parsed else {
+                    reopen(self, value, Some("Enter a non-negative number, or leave blank to clear.".into()));
+                    return;
+                };
+                let Some(g) = self.grid.as_ref() else { return };
+                let q_idx = question.saturating_sub(1);
+                if let (Some(m), Some(v)) = (g.max_for(q_idx), marks) {
+                    if v > m {
+                        reopen(
+                            self,
+                            value,
+                            Some(format!("Q{question}: {} exceeds max ({}).", db::fmt(v), db::fmt(m))),
+                        );
+                        return;
+                    }
+                }
+                let rows: Vec<usize> = (0..g.cells.len()).filter(|&ri| !g.is_absent(ri)).collect();
+                if rows.is_empty() {
+                    self.set_status(format!("No non-absent students for Q{question}."), false);
+                    return;
+                }
+                let shown = marks.map(db::fmt).unwrap_or_default();
+                let (non_absent, changed_rows) = {
+                    let Some(g) = self.grid.as_mut() else { return };
+                    let mut changes = Vec::new();
+                    let mut changed = Vec::new();
+                    for &ri in &rows {
+                        let prev = g.cells[ri][question].clone();
+                        if prev != shown {
+                            changes.push((ri, question, prev));
+                            changed.push(ri);
+                            g.cells[ri][question] = shown.clone();
+                        }
+                    }
+                    if !changes.is_empty() {
+                        g.push_undo(UndoOp::Paste { changes });
+                    }
+                    (rows.len(), changed)
+                };
+                let overwritten = changed_rows.len();
+                for ri in changed_rows {
+                    self.commit_cell(ri, question);
+                }
+                self.set_status(
+                    match marks {
+                        Some(m) => format!(
+                            "Q{question} = {} for {} student(s) (updated {}).",
+                            db::fmt(m),
+                            non_absent,
+                            overwritten
+                        ),
+                        None => format!("Cleared Q{question} for {} student(s) (updated {}).", non_absent, overwritten),
+                    },
+                    true,
+                );
+            }
+            _ => reopen(self, value, None),
+        }
+    }
+
     /// Opens the "common mark for a project group" prompt for the current question cell.
     pub(super) fn open_group_mark(&mut self) {
         let Some(g) = self.grid.as_ref() else { return };
         if !g.is_mark_col(g.col) {
-            self.status = Some(("Put the cursor on a marks cell first.".into(), false));
+            self.set_status("Put the cursor on a marks cell first.", false);
             return;
         }
         let Some(number) = g.group_for_row(g.row) else {
-            self.status = Some((
-                "This student is not in a project group. Type a group number in the Group column first.".into(),
+            self.set_status(
+                "This student is not in a project group. Type a group number in the Group column first.",
                 false,
-            ));
+            );
             return;
         };
         let value = g.cells[g.row][g.col].clone();
@@ -701,7 +904,7 @@ impl App {
                     .filter(|&ri| !g.is_absent(ri) && g.group_for_row(ri) == Some(group_number.as_str()))
                     .collect();
                 if rows.is_empty() {
-                    self.status = Some((format!("No non-absent students in group {group_number}."), false));
+                    self.set_status(format!("No non-absent students in group {group_number}."), false);
                     return;
                 }
                 if let Some(id) = id {
@@ -722,7 +925,7 @@ impl App {
                         }
                     }
                 }
-                self.status = Some((
+                self.set_status(
                     match marks {
                         Some(m) => format!(
                             "Q{question} = {} for {} student(s) in group {group_number}. Adjust individuals in the grid.",
@@ -732,7 +935,7 @@ impl App {
                         None => format!("Cleared Q{question} for {} student(s) in group {group_number}.", rows.len()),
                     },
                     true,
-                ));
+                );
             }
             _ => reopen(self, value, None),
         }

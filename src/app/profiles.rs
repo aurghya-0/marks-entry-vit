@@ -81,7 +81,7 @@ impl App {
                         cs.profile = db::profile_for_group(&self.conn, group_id).ok().flatten();
                     }
                 }
-                self.status = Some((format!("Batch now uses the \"{name}\" profile."), true));
+                self.set_status(format!("Batch now uses the \"{name}\" profile."), true);
                 self.open_profile_list(group_id, batch_name);
             }
             KeyCode::Char('a' | 'A') => self.open_profile_editor(group_id, batch_name, None),
@@ -215,7 +215,7 @@ impl App {
                             }
                         }
                         self.refresh_batch_hub(group_id);
-                        self.status = Some((format!("Saved profile \"{name}\"."), true));
+                        self.set_status(format!("Saved profile \"{name}\"."), true);
                         if self.screen == Screen::Consolidated {
                             self.modal = None;
                             self.open_consolidated(group_id);

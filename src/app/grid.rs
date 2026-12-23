@@ -46,6 +46,8 @@ pub struct Grid {
     pub exam_type: db::ExamType,
     pub undo_stack: Vec<UndoOp>,
     pub edit_origin: Option<(usize, usize, String)>,
+    /// First typed character replaces the existing cell value (F2 switches to appending).
+    pub edit_fresh: bool,
     /// Where the table rows/columns were last drawn, for mouse hit-testing.
     pub hit: GridHit,
     /// Rows visible on screen (used by PgUp/PgDn).
@@ -145,6 +147,7 @@ impl Grid {
             exam_type: db::ExamType::default(),
             undo_stack: Vec::new(),
             edit_origin: None,
+            edit_fresh: false,
             hit: GridHit::default(),
             page: 10,
         }
@@ -230,6 +233,7 @@ impl Grid {
         // old cell-edit history and a stale cursor column no longer apply.
         self.undo_stack.clear();
         self.edit_origin = None;
+        self.edit_fresh = false;
         self.col = self.col.min(self.ncols().saturating_sub(1));
     }
 
@@ -456,6 +460,10 @@ impl Grid {
 
     pub(super) fn type_char(&mut self, c: char) {
         let (row, col) = (self.row, self.col);
+        if self.edit_fresh {
+            self.edit_fresh = false;
+            self.cells[row][col].clear();
+        }
         let is_mark = self.is_mark_col(col);
         let is_group = self.group_col() == Some(col);
         let cell = &mut self.cells[row][col];
@@ -470,6 +478,33 @@ impl Grid {
         } else if is_group && cell.chars().count() < 8 && !c.is_control() {
             cell.push(c);
         }
+    }
+
+    /// Returns the next empty marks cell after the cursor (row-major, wrapping).
+    /// Absent rows are skipped; `None` means every mark is filled in.
+    pub fn next_empty_after(&self, row: usize, col: usize) -> Option<(usize, usize)> {
+        if self.order.is_empty() || self.nq == 0 {
+            return None;
+        }
+        let total = self.order.len() * self.nq;
+        let start = if self.is_mark_col(col) {
+            row * self.nq + (col - 1) + 1
+        } else {
+            row * self.nq
+        };
+        for step in 0..total {
+            let pos = (start + step) % total;
+            let di = pos / self.nq;
+            let q = pos % self.nq;
+            let ri = self.order[di];
+            if self.is_absent(ri) {
+                continue;
+            }
+            if self.cells[ri].get(1 + q).map_or(true, |v| v.trim().is_empty()) {
+                return Some((di, 1 + q));
+            }
+        }
+        None
     }
 
     pub fn max_for(&self, q: usize) -> Option<f64> {
@@ -610,9 +645,17 @@ impl Grid {
         if let Some(val) = self.cells.get(self.row).and_then(|r| r.get(self.col)) {
             self.edit_origin = Some((self.row, self.col, val.clone()));
         }
+        self.edit_fresh = true;
+    }
+
+    /// Opens the current cell for appending (F2) instead of replace-on-type.
+    pub(super) fn begin_cell_append(&mut self) {
+        self.begin_cell_edit();
+        self.edit_fresh = false;
     }
 
     pub(super) fn flush_cell_edit(&mut self) {
+        self.edit_fresh = false;
         if let Some((r, c, prev)) = self.edit_origin.take() {
             if self.cells.get(r).and_then(|row| row.get(c)).is_some_and(|cur| cur != &prev) {
                 self.push_undo(UndoOp::Cell { row: r, col: c, prev });

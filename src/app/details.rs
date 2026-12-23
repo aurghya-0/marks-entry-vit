@@ -243,7 +243,7 @@ impl App {
             Screen::Batch => self.open_batch(group_id),
             _ => self.open_view(batch_id),
         }
-        self.status = Some((note, true));
+        self.set_status(note, true);
     }
 }
 

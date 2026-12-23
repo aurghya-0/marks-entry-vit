@@ -442,7 +442,8 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool, 
         } else {
             7u16
         };
-        let tw = total_hdr.chars().count().clamp(8, 16) as u16;
+        let total_extra = if g.pass_marks.is_some() { 2 } else { 0 };
+        let tw = (total_hdr.chars().count() + total_extra).clamp(8, 18) as u16;
         (mw, tw)
     };
     // Separator column " │ " = 3, left border "│ " = 2, right border " │" = 2.
@@ -593,13 +594,23 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool, 
             t
         };
         let dup = g.duplicate_of(ri).is_some();
+        let invalid_base = if mono() {
+            Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD | Modifier::UNDERLINED)
+        } else {
+            Style::new().fg(pal().fail_fg).bold().underlined()
+        };
+        let invalid_selected = if mono() {
+            Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD | Modifier::UNDERLINED)
+        } else {
+            Style::new().fg(on(pal().fail_fg)).bg(pal().fail_fg).bold().underlined()
+        };
         let style_for = |ci: usize| {
             let selected = di == g.row && ci == g.col;
             let invalid = (ci == 0 && dup) || (g.is_mark_col(ci) && g.is_over_max(ri, ci - 1));
             match (selected, invalid) {
-                (true, true) => Style::new().fg(on(pal().fail_fg)).bg(pal().fail_fg).bold(),
+                (true, true) => invalid_selected,
                 (true, false) => hl,
-                (false, true) => Style::new().fg(pal().fail_fg).bold(),
+                (false, true) => invalid_base,
                 (false, false) if g.is_mark_col(ci) && r[ci] == ABSENT => Style::new().fg(pal().absent_fg).bold(),
                 (false, false) if !editing && r[ci].trim().is_empty() => Style::new().fg(pal().muted),
                 _ => Style::default(),
@@ -658,16 +669,23 @@ pub(super) fn draw_grid(f: &mut Frame, area: Rect, g: &mut Grid, editing: bool, 
         }
         cells.push(vsep());
         if g.is_absent(ri) {
-            cells.push(right("Absent".into(), Style::new().fg(pal().absent_fg).bold()));
+            cells.push(right(format!("{} Absent", icon("✗", "x")), Style::new().fg(pal().absent_fg).bold()));
         } else {
-            let total_style = if g.pass_marks.is_none() {
-                Style::new().fg(pal().fg).bold()
+            let total_txt = db::fmt(g.row_total(ri));
+            let (txt, total_style) = if g.pass_marks.is_none() {
+                (total_txt, Style::new().fg(pal().fg).bold())
             } else if g.is_below_pass(ri) {
-                Style::new().fg(pal().fail_fg).bold()
+                (
+                    format!("{} {total_txt}", icon("✗", "F")),
+                    Style::new().fg(pal().fail_fg).bold(),
+                )
             } else {
-                Style::new().fg(pal().pass_fg).bold()
+                (
+                    format!("{} {total_txt}", icon("✓", "P")),
+                    Style::new().fg(pal().pass_fg).bold(),
+                )
             };
-            cells.push(right(db::fmt(g.row_total(ri)), total_style));
+            cells.push(right(txt, total_style));
         }
         cells.push(rpad());
         cells.push(rborder());

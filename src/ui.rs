@@ -1,10 +1,11 @@
 use crate::app::{
-    App, AttainMode, ConsolidatedState, DetailsEdit, ExamSettingsState, Grid, GridHit, Modal, PaletteCommand,
-    QuerySort, Screen, SortDir, SortField, SortOrder, StatsSource, ABSENT,
+    student_matches, App, AttainMode, ConsolidatedState, DetailsEdit, ExamSettingsState, Grid, GridHit,
+    HitArea, HitTarget, Modal, PaletteCommand, QuerySort, Screen, SortDir, SortField, SortOrder, StatsSource,
+    ABSENT,
 };
 use crate::db;
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Margin, Rect};
-use ratatui::style::{Color, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Bar, BarChart, BarGroup, Block, BorderType, Cell, Clear, Gauge, List, ListItem, ListState, Padding,

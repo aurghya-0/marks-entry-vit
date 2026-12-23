@@ -57,9 +57,9 @@ impl App {
             KeyCode::Char('c' | 'C') if !is_combined => self.open_co_modal(),
             KeyCode::Char('m' | 'M') if !is_combined => self.open_max_modal(),
             KeyCode::Char('x' | 'X') => {
-                self.modal = Some(Modal::ExportMenu {
-                    title: " Export CO Attainment ".into(),
-                    items: vec![
+                self.open_export_menu(
+                    " Export CO Attainment ".into(),
+                    vec![
                         ExportItem {
                             label: "CO Attainment — CSV",
                             desc: ".csv",
@@ -81,8 +81,7 @@ impl App {
                             action: ExportAction::CurrentCo { format: ExportFormat::Xlsx },
                         },
                     ],
-                    sel: 0,
-                });
+                );
             }
             _ => {}
         }

@@ -1452,3 +1452,340 @@
         app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
         assert!(matches!(&app.modal, Some(Modal::ExportMenu { items, .. }) if items.len() == 4));
     }
+
+    #[test]
+    fn typing_replaces_cell_and_f2_appends() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "TypeTest", 2, 2, None, &[]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(4.0)).unwrap();
+        db::set_mark(&conn, id, 0, 2, Some(6.0)).unwrap();
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)); // Q1
+        assert_eq!((app.grid.as_ref().unwrap().row, app.grid.as_ref().unwrap().col), (0, 1));
+
+        // Typing replaces the old value "4"; the next digit appends to "9".
+        app.on_key(KeyEvent::new(KeyCode::Char('9'), KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][1], "9");
+        app.on_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][1], "95");
+
+        // F2 switches to append mode; Delete then typing starts fresh.
+        app.on_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('0'), KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][1], "950");
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][1], "7");
+
+        // Moving off the cell commits the value to the database.
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let (_, rows) = db::load(&app.conn, id).unwrap().unwrap();
+        assert_eq!(rows[0].1[0], Some(7.0));
+    }
+
+    #[test]
+    fn next_empty_and_fill_column_with_undo() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "NextEmpty", 2, 3, None, &[Some(10.0), Some(10.0)]).unwrap();
+        for (i, roll) in ["101", "102", "103"].iter().enumerate() {
+            db::set_roll(&conn, id, i, roll).unwrap();
+        }
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        db::set_absent(&conn, id, 2, true).unwrap();
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)); // Q1 row 0
+
+        app.on_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+        assert_eq!((app.grid.as_ref().unwrap().row, app.grid.as_ref().unwrap().col), (0, 2));
+        app.on_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+        assert_eq!((app.grid.as_ref().unwrap().row, app.grid.as_ref().unwrap().col), (1, 1));
+
+        // Fill Q1 with 11: rejected because max marks is 10.
+        app.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        for c in "11".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::FillColumn { error: Some(_), .. })));
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+
+        // Fill Q1 with 7: applies to non-absent students only and is undoable.
+        app.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        app.on_key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.cells[0][1], "7");
+        assert_eq!(g.cells[1][1], "7");
+        assert_eq!(g.cells[2][1], ABSENT);
+        let (_, rows) = db::load(&app.conn, id).unwrap().unwrap();
+        assert_eq!(rows[0].1[0], Some(7.0));
+        assert_eq!(rows[1].1[0], Some(7.0));
+        assert!(rows[2].2);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.cells[0][1], "8");
+        assert_eq!(g.cells[1][1], "");
+        assert_eq!(g.cells[2][1], ABSENT);
+        let (_, rows) = db::load(&app.conn, id).unwrap().unwrap();
+        assert_eq!(rows[0].1[0], Some(8.0));
+        assert_eq!(rows[1].1[0], None);
+    }
+
+    #[test]
+    fn paste_block_fills_identifiers_absent_validation_and_undo() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "PasteTest", 2, 3, None, &[Some(10.0), Some(10.0)]).unwrap();
+        for (i, roll) in ["101", "102", "103"].iter().enumerate() {
+            db::set_roll(&conn, id, i, roll).unwrap();
+        }
+        db::set_mark(&conn, id, 0, 1, Some(5.0)).unwrap();
+        db::set_mark(&conn, id, 0, 2, Some(6.0)).unwrap();
+        db::set_mark(&conn, id, 1, 1, Some(4.0)).unwrap();
+        db::set_mark(&conn, id, 1, 2, Some(3.0)).unwrap();
+
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.on_paste("201\t7\t8\n202\t9\tA\n".into());
+        {
+            let g = app.grid.as_ref().unwrap();
+            assert_eq!(g.cells[0], vec!["201", "7", "8"]);
+            assert_eq!(g.cells[1][0], "202");
+            assert!(g.is_absent(1));
+            assert_eq!(g.cells[1][1], ABSENT);
+            assert_eq!(g.cells[2][0], "103");
+        }
+        let (_, rows) = db::load(&app.conn, id).unwrap().unwrap();
+        assert_eq!(rows[0].0, "201");
+        assert_eq!(rows[0].1, vec![Some(7.0), Some(8.0)]);
+        assert_eq!(rows[1].0, "202");
+        assert!(rows[1].2);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        {
+            let g = app.grid.as_ref().unwrap();
+            assert_eq!(g.cells[0], vec!["101", "5", "6"]);
+            assert_eq!(g.cells[1], vec!["102", "4", "3"]);
+            assert!(!g.is_absent(1));
+        }
+        let (_, rows) = db::load(&app.conn, id).unwrap().unwrap();
+        assert_eq!(rows[0].0, "101");
+        assert_eq!(rows[0].1, vec![Some(5.0), Some(6.0)]);
+        assert_eq!(rows[1].0, "102");
+        assert!(!rows[1].2);
+        assert_eq!(rows[1].1, vec![Some(4.0), Some(3.0)]);
+
+        // Over-max and non-numeric values are skipped and reported; CSV (commas) also works.
+        {
+            let g = app.grid.as_mut().unwrap();
+            g.row = 0;
+            g.col = 0;
+        }
+        app.on_paste("999\t11\t5".into());
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.cells[0][0], "999");
+        assert_eq!(g.cells[0][1], "5");
+        assert_eq!(g.cells[0][2], "5");
+        assert!(app.status.as_ref().is_some_and(|(m, ok)| !ok && m.contains("skipped 1 invalid")));
+
+        {
+            let g = app.grid.as_mut().unwrap();
+            g.row = 2;
+            g.col = 0;
+        }
+        app.on_paste("301,6,7".into());
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.cells[2], vec!["301", "6", "7"]);
+    }
+
+    #[test]
+    fn student_and_group_assign_lists_support_filtering() {
+        let conn = db::open_in_memory().unwrap();
+        let mut app = App::new(conn);
+        let id = db::create_batch(&app.conn, "FilterTest", 1, 3, None, &[]).unwrap();
+        let roster = vec![
+            db::StudentInfo { prn: "231001".into(), name: "Aarav".into(), roll_number: "21BCE001".into() },
+            db::StudentInfo { prn: "231002".into(), name: "Diya".into(), roll_number: "21BCE002".into() },
+            db::StudentInfo { prn: "231003".into(), name: "Rohan".into(), roll_number: "21BCE003".into() },
+        ];
+        db::import_students(&app.conn, id, &roster).unwrap();
+        let gid = db::load(&app.conn, id).unwrap().unwrap().0.group_id;
+        db::save_project_group(&app.conn, gid, None, "G1", "Project One").unwrap();
+
+        app.open_batch(gid);
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::StudentList { filter, filtering: false, .. }) if filter.is_empty()));
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        for c in "Diya".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert!(matches!(&app.modal, Some(Modal::StudentList { filter, filtering: true, .. }) if filter == "Diya"));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // leave filter input
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)); // edit the filtered student
+        assert!(matches!(&app.modal, Some(Modal::StudentInput { edit_roll: Some(r), .. }) if r == "21BCE002"));
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::GroupAssign { .. })));
+        app.on_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        for c in "Aarav".chars() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::GroupAssign { filter, filtering: false, .. }) if filter == "Aarav"));
+        app.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let map = db::load_student_groups(&app.conn, gid).unwrap();
+        assert_eq!(map.get("21bce001"), Some(&"G1".to_string()));
+        assert_eq!(map.get("21bce002"), None);
+        assert_eq!(map.get("21bce003"), None);
+    }
+
+    #[test]
+    fn help_overlay_opens_scrolls_and_closes() {
+        let mut app = App::new(db::open_in_memory().unwrap());
+        app.on_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Help { scroll: 0 })));
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Help { scroll: 1 })));
+        app.on_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Help { scroll: 9 })));
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn ctrl_c_asks_for_confirmation_before_quitting() {
+        let mut app = App::new(db::open_in_memory().unwrap());
+        app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(!app.quit);
+        assert!(matches!(&app.modal, Some(Modal::Confirm(_, Action::Quit))));
+        app.on_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        assert!(!app.quit);
+        assert!(app.modal.is_none());
+        app.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        app.on_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn status_messages_persist_expire_and_keep_history() {
+        use std::time::{Duration, Instant};
+        let mut app = App::new(db::open_in_memory().unwrap());
+        app.set_status("Saved something.", true);
+        app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.status.as_ref().unwrap().0, "Saved something.");
+
+        app.status_at = Some(Instant::now() - Duration::from_secs(10));
+        assert!(app.tick());
+        assert!(app.status.is_none());
+        assert!(app.message_history().iter().any(|(m, ok)| m == "Saved something." && *ok));
+
+        // Errors stay until replaced or a screen change.
+        app.set_status("Something failed.", false);
+        app.status_at = Some(Instant::now() - Duration::from_secs(20));
+        assert!(!app.tick());
+        assert_eq!(app.status.as_ref().unwrap().0, "Something failed.");
+        app.on_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::List);
+        assert!(app.status.is_none());
+    }
+
+    #[test]
+    fn export_menu_preselects_last_format_and_remembers_status_path() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "UsabilityExport", 1, 1, None, &[Some(10.0)]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        let mut app = App::new(conn);
+        app.open_view(id);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::ExportMenu { sel: 0, .. })));
+        for _ in 0..3 {
+            app.on_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert_eq!(app.last_export_format, ExportFormat::Xlsx);
+        assert_eq!(db::get_setting(&app.conn, "export_format").as_deref(), Some("xlsx"));
+        let msg = &app.status.as_ref().unwrap().0;
+        assert!(msg.contains("Exported") && msg.contains("exports"), "{msg}");
+
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::ExportMenu { sel: 3, .. })));
+        let _ = std::fs::remove_dir_all("exports/UsabilityExport");
+    }
+
+    #[test]
+    fn undo_history_survives_reopening_an_assessment() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "UndoPersist", 2, 2, None, &[]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_mark(&conn, id, 0, 1, Some(8.0)).unwrap();
+        db::set_mark(&conn, id, 0, 2, Some(7.0)).unwrap();
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)); // Q1
+        app.on_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        app.on_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)); // commit ""
+        assert_eq!(db::load(&app.conn, id).unwrap().unwrap().1[0].1[0], None);
+
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::View);
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.screen, Screen::Entry);
+        assert!(!app.grid.as_ref().unwrap().undo_stack.is_empty());
+
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(app.grid.as_ref().unwrap().cells[0][1], "8");
+        assert_eq!(db::load(&app.conn, id).unwrap().unwrap().1[0].1[0], Some(8.0));
+    }
+
+    #[test]
+    fn paste_roll_into_already_absent_row_and_undo() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::create_batch(&conn, "AbsentPaste", 1, 1, None, &[]).unwrap();
+        db::set_roll(&conn, id, 0, "101").unwrap();
+        db::set_absent(&conn, id, 0, true).unwrap();
+        let mut app = App::new(conn);
+        app.open_view(id);
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.on_paste("202\tA".into());
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.cells[0][0], "202");
+        assert!(g.is_absent(0));
+        let rows = db::load(&app.conn, id).unwrap().unwrap().1;
+        assert_eq!(rows[0].0, "202");
+        assert!(rows[0].2);
+
+        app.on_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        let g = app.grid.as_ref().unwrap();
+        assert_eq!(g.cells[0][0], "101");
+        assert!(g.is_absent(0));
+        let rows = db::load(&app.conn, id).unwrap().unwrap().1;
+        assert_eq!(rows[0].0, "101");
+        assert!(rows[0].2);
+    }
+
+    #[test]
+    fn message_modal_needs_escape_or_enter() {
+        let mut app = App::new(db::open_in_memory().unwrap());
+        app.modal = Some(Modal::Message("boom".into()));
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Message(_))));
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+    }
